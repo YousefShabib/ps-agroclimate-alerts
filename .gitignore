@@ -1,0 +1,27 @@
+# secrets
+.env
+*.pem
+# python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+*.egg-info/
+# spark / streaming state
+checkpoints/
+spark-warehouse/
+metastore_db/
+derby.log
+*.crc
+# data (commit only small samples under data/sample/ and data/stations/)
+data/power/
+data/derived/
+data/raw/
+runs/
+*.zip
+# os / editors
+.DS_Store
+.idea/
+.vscode/
