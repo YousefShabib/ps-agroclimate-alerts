@@ -94,7 +94,7 @@ Rules:
  "value": 4.0, "threshold": 2.0, "unit": "h", "lead_h": null, "source_query": "Q2",
  "created_ts": "2026-12-05T10:00:07.000Z"}
 ```
-`gov_code` in the examples is a placeholder. Use the real ADM1 pcode from the OCHA file.
+`gov_code` is the OCHA COD-AB **admin-2** pcode (governorates are admin level 2 in the 2023 file): `PS0101` Jenin … `PS0150` Hebron (West Bank), `PS0255` North Gaza … `PS0275` Rafah (Gaza). The full list is in `data/stations/stations.csv`.
 
 ### Example `control.replay` value
 ```json
