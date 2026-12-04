@@ -11,3 +11,7 @@
 ## 2026-12-04 · Station grid: 969 stations, governorates are admin-2
 - **Context:** the OCHA COD-AB file (v01, 2023) has admin-1 = West Bank / Gaza Strip and admin-2 = the 16 governorates. It has no Arabic names.
 - **Decision:** `gov_code` = `adm2_pcode`; Arabic names are mapped in `scripts/build_stations.py`. The 2.5 km grid gives 969 stations over 8 NASA POWER cells.
+
+## 2026-12-04 · POWER timestamps are stored as the end of the hour
+- **Context:** POWER hourly values are averages over an hour whose key (YYYYMMDDHH) is the start of that hour. The message contract says values describe the interval ending at `ts`.
+- **Decision:** `download_power.py` stores `ts` = key + 1 h. The replay sends that `ts` unchanged.
