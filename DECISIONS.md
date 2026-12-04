@@ -7,3 +7,7 @@
 ## 2026-12-04 · Spark runs locally, Docker only for Kafka and MongoDB
 - **Context:** simpler and more reliable on laptops.
 - **Decision:** PySpark 3.5.10 in `local[*]` mode with Python 3.11 and Java 17. Kafka 3.9 (KRaft) and MongoDB 7 run in Docker.
+
+## 2026-12-04 · Station grid: 969 stations, governorates are admin-2
+- **Context:** the OCHA COD-AB file (v01, 2023) has admin-1 = West Bank / Gaza Strip and admin-2 = the 16 governorates. It has no Arabic names.
+- **Decision:** `gov_code` = `adm2_pcode`; Arabic names are mapped in `scripts/build_stations.py`. The 2.5 km grid gives 969 stations over 8 NASA POWER cells.
