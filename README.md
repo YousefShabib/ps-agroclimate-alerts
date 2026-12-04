@@ -24,7 +24,20 @@ pip install pyspark==3.5.10 confluent-kafka pymongo pandas pyarrow pyyaml
 python smoke/smoke_producer.py
 python smoke/smoke_stream.py
 ```
-Producer, streaming and dashboard commands will be added here as they land.
+## Data and replay
+```bash
+pip install -r requirements.txt
+python scripts/build_stations.py --plot        # 969 stations -> data/stations/stations.csv (committed)
+python scripts/load_stations.py                # -> MongoDB `stations`
+python scripts/download_power.py --sample      # one frost season -> data/sample/ (committed)
+python scripts/download_power.py --years 2001-2026   # full hourly history (not committed)
+
+# replay history into Kafka at a controlled rate
+python producers/replay_producer.py --start 2021-12-15 --end 2021-12-25 --rate 2000
+python producers/replay_producer.py --parquet data/sample/power_hourly_sample.parquet \
+    --start 2021-12-01 --end 2021-12-31 --rate 5000
+```
+Streaming and dashboard commands will be added here as they land.
 
 ## Repository layout
 | Path | What |
