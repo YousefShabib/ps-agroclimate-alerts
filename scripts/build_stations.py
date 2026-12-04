@@ -1,0 +1,127 @@
+"""Build the virtual station grid for Palestine (T05).
+
+Stations are points on a regular 2.5 km grid (UTM 36N) that fall inside one of the
+16 governorates of the OCHA COD-AB boundaries (admin level 2, v01 2023).
+
+Input : data/raw/boundaries/pse_admin2.geojson  (download: --download)
+Output: data/stations/stations.csv              (columns = contracts STATION_SCHEMA)
+
+Run:
+    python scripts/build_stations.py --download        # first time
+    python scripts/build_stations.py                   # rebuild from cached inputs
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import logging
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import requests
+import shapely
+from pyproj import Transformer
+from shapely.geometry import Point, shape
+from shapely.prepared import prep
+
+ROOT = Path(__file__).resolve().parents[1]
+RAW = ROOT / "data" / "raw"
+BOUNDARIES = RAW / "boundaries" / "pse_admin2.geojson"
+OUT = ROOT / "data" / "stations" / "stations.csv"
+
+HDX_GEOJSON_ZIP = (
+    "https://data.humdata.org/dataset/2caf8373-816f-458c-9913-71bddb9cab7c/resource/"
+    "ca372385-4c79-4378-abf1-cb506fb98023/download/pse_admin_boundaries.geojson.zip"
+)
+
+# The COD-AB file has English names only; Arabic names are added here.
+GOV_NAME_AR = {
+    "PS0101": "جنين", "PS0105": "طوباس", "PS0110": "طولكرم", "PS0115": "نابلس",
+    "PS0120": "قلقيلية", "PS0125": "سلفيت", "PS0130": "رام الله والبيرة", "PS0135": "أريحا",
+    "PS0140": "القدس", "PS0145": "بيت لحم", "PS0150": "الخليل", "PS0255": "شمال غزة",
+    "PS0260": "غزة", "PS0265": "دير البلح", "PS0270": "خانيونس", "PS0275": "رفح",
+}
+
+log = logging.getLogger("build_stations")
+
+
+def download_boundaries() -> None:
+    """Download the OCHA COD-AB GeoJSON zip from HDX and extract the admin-2 layer."""
+    BOUNDARIES.parent.mkdir(parents=True, exist_ok=True)
+    resp = requests.get(HDX_GEOJSON_ZIP, timeout=120)
+    resp.raise_for_status()
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+        zf.extract(BOUNDARIES.name, BOUNDARIES.parent)
+    log.info("saved %s", BOUNDARIES)
+
+
+def load_governorates() -> list[dict]:
+    """Return one dict per governorate with code, names, region and WGS84 polygon."""
+    features = json.loads(BOUNDARIES.read_text())["features"]
+    govs = []
+    for f in features:
+        p = f["properties"]
+        govs.append({
+            "gov_code": p["adm2_pcode"],
+            "gov_name_en": p["adm2_name"],
+            "gov_name_ar": GOV_NAME_AR[p["adm2_pcode"]],
+            "region": "WB" if p["adm1_pcode"] == "PS01" else "GZ",
+            "geom": shape(f["geometry"]),
+        })
+    return govs
+
+
+def grid_points(govs: list[dict], spacing_m: float) -> pd.DataFrame:
+    """Regular grid in UTM 36N; keep points that fall inside a governorate."""
+    to_utm = Transformer.from_crs("EPSG:4326", "EPSG:32636", always_xy=True)
+    to_wgs = Transformer.from_crs("EPSG:32636", "EPSG:4326", always_xy=True)
+    def project(coords: np.ndarray) -> np.ndarray:
+        return np.column_stack(to_utm.transform(coords[:, 0], coords[:, 1]))
+
+    utm = [(g, shapely.transform(g["geom"], project)) for g in govs]
+    minx = min(u.bounds[0] for _, u in utm)
+    miny = min(u.bounds[1] for _, u in utm)
+    maxx = max(u.bounds[2] for _, u in utm)
+    maxy = max(u.bounds[3] for _, u in utm)
+    xs = np.arange(minx + spacing_m / 2, maxx, spacing_m)
+    ys = np.arange(maxy - spacing_m / 2, miny, -spacing_m)  # north -> south
+    prepared = [(g, prep(u)) for g, u in utm]
+
+    rows = []
+    for y in ys:
+        for x in xs:  # west -> east
+            pt = Point(x, y)
+            for g, pg in prepared:
+                if pg.contains(pt):
+                    lon, lat = to_wgs.transform(x, y)
+                    rows.append({
+                        "lat": round(lat, 5), "lon": round(lon, 5),
+                        "gov_code": g["gov_code"], "gov_name_en": g["gov_name_en"],
+                        "gov_name_ar": g["gov_name_ar"], "region": g["region"],
+                    })
+                    break
+    df = pd.DataFrame(rows)
+    df.insert(0, "station_id", [f"S{i:04d}" for i in range(1, len(df) + 1)])
+    return df
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    ap.add_argument("--download", action="store_true", help="download the boundaries from HDX first")
+    ap.add_argument("--spacing-m", type=float, default=2500.0)
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+
+    if args.download or not BOUNDARIES.exists():
+        download_boundaries()
+    govs = load_governorates()
+    df = grid_points(govs, args.spacing_m)
+    log.info("%d stations in %d governorates", len(df), df.gov_code.nunique())
+    print(df.groupby(["region", "gov_name_en"]).size().to_string())
+
+
+if __name__ == "__main__":
+    main()
