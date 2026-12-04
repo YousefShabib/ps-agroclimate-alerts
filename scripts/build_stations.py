@@ -34,6 +34,10 @@ BOUNDARIES = RAW / "boundaries" / "pse_admin2.geojson"
 OUT = ROOT / "data" / "stations" / "stations.csv"
 ELEV_CACHE = RAW / "elevation_cache.json"
 OPENTOPODATA = "https://api.opentopodata.org/v1/srtm90m"
+CELL_CACHE = RAW / "power_cells.json"
+POWER_HOURLY = "https://power.larc.nasa.gov/api/temporal/hourly/point"
+# NASA POWER meteorology comes from MERRA-2: 0.5 deg latitude x 0.625 deg longitude cells.
+CELL_DLAT, CELL_DLON = 0.5, 0.625
 
 HDX_GEOJSON_ZIP = (
     "https://data.humdata.org/dataset/2caf8373-816f-458c-9913-71bddb9cab7c/resource/"
@@ -132,6 +136,31 @@ def station_elevations(df: pd.DataFrame, batch: int = 100) -> list[float]:
     return [float(cache[k]) if cache[k] is not None else float("nan") for k in keys]
 
 
+def cell_of(lat: float, lon: float) -> tuple[str, float, float]:
+    """Centre and id of the MERRA-2 / POWER cell that contains a point."""
+    clat = round(lat / CELL_DLAT) * CELL_DLAT
+    clon = round(lon / CELL_DLON) * CELL_DLON
+    return f"c_{clat:.2f}_{clon:.3f}", clat, clon
+
+
+def cell_elevations(cells: pd.DataFrame) -> dict[str, float]:
+    """Cell elevation as reported by POWER (geometry.coordinates[2]); one tiny call per cell."""
+    cache = json.loads(CELL_CACHE.read_text()) if CELL_CACHE.exists() else {}
+    for row in cells.itertuples():
+        if row.cell_id in cache:
+            continue
+        params = {"parameters": "T2M", "community": "AG", "latitude": row.cell_lat,
+                  "longitude": row.cell_lon, "start": "20210101", "end": "20210101",
+                  "format": "JSON", "time-standard": "UTC"}
+        resp = requests.get(POWER_HOURLY, params=params, timeout=120)
+        resp.raise_for_status()
+        cache[row.cell_id] = float(resp.json()["geometry"]["coordinates"][2])
+        CELL_CACHE.write_text(json.dumps(cache, indent=1))
+        log.info("cell %s elevation %.1f m", row.cell_id, cache[row.cell_id])
+        time.sleep(1)
+    return cache
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--download", action="store_true", help="download the boundaries from HDX first")
@@ -147,6 +176,17 @@ def main() -> None:
     df["elev_m"] = station_elevations(df)
     log.info("elevation range %.0f .. %.0f m, missing %d", df.elev_m.min(), df.elev_m.max(),
              df.elev_m.isna().sum())
+
+    cells = [cell_of(lat, lon) for lat, lon in zip(df.lat, df.lon)]
+    df["cell_id"] = [c[0] for c in cells]
+    df["cell_lat"] = [c[1] for c in cells]
+    df["cell_lon"] = [c[2] for c in cells]
+    distinct = df[["cell_id", "cell_lat", "cell_lon"]].drop_duplicates()
+    elev = cell_elevations(distinct)
+    df["cell_elev_m"] = df.cell_id.map(elev)
+    log.info("%d POWER cells", len(distinct))
+    print(df.groupby("cell_id").agg(stations=("station_id", "size"),
+                                    cell_elev_m=("cell_elev_m", "first")).to_string())
     print(df.groupby(["region", "gov_name_en"]).size().to_string())
 
 
