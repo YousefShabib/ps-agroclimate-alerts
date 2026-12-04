@@ -127,7 +127,7 @@ STATION_SCHEMA = StructType([
     StructField("cell_lat", DoubleType(), False),
     StructField("cell_lon", DoubleType(), False),
     StructField("cell_elev_m", DoubleType(), False),  # elevation POWER reports for the cell
-    StructField("gov_code", StringType(), False),     # OCHA COD-AB ADM1 pcode
+    StructField("gov_code", StringType(), False),     # OCHA COD-AB admin-2 pcode, e.g. "PS0101" (Jenin)
     StructField("gov_name_en", StringType(), False),
     StructField("gov_name_ar", StringType(), False),
     StructField("region", StringType(), False),       # "WB" | "GZ"
