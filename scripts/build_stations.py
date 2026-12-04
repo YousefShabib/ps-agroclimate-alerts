@@ -16,6 +16,7 @@ import argparse
 import io
 import json
 import logging
+import time
 import zipfile
 from pathlib import Path
 
@@ -31,6 +32,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw"
 BOUNDARIES = RAW / "boundaries" / "pse_admin2.geojson"
 OUT = ROOT / "data" / "stations" / "stations.csv"
+ELEV_CACHE = RAW / "elevation_cache.json"
+OPENTOPODATA = "https://api.opentopodata.org/v1/srtm90m"
 
 HDX_GEOJSON_ZIP = (
     "https://data.humdata.org/dataset/2caf8373-816f-458c-9913-71bddb9cab7c/resource/"
@@ -108,6 +111,27 @@ def grid_points(govs: list[dict], spacing_m: float) -> pd.DataFrame:
     return df
 
 
+def station_elevations(df: pd.DataFrame, batch: int = 100) -> list[float]:
+    """SRTM 90 m elevation per station from OpenTopoData (100 points per call, 1 call/s).
+
+    Results are cached in data/raw/elevation_cache.json so reruns make no API calls.
+    """
+    cache = json.loads(ELEV_CACHE.read_text()) if ELEV_CACHE.exists() else {}
+    keys = [f"{lat:.5f},{lon:.5f}" for lat, lon in zip(df.lat, df.lon)]
+    missing = [k for k in keys if k not in cache]
+    for i in range(0, len(missing), batch):
+        chunk = missing[i : i + batch]
+        resp = requests.get(OPENTOPODATA, params={"locations": "|".join(chunk)}, timeout=60)
+        resp.raise_for_status()
+        for key, res in zip(chunk, resp.json()["results"]):
+            cache[key] = res["elevation"]
+        ELEV_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        ELEV_CACHE.write_text(json.dumps(cache))
+        log.info("elevation %d/%d", min(i + batch, len(missing)), len(missing))
+        time.sleep(1.1)
+    return [float(cache[k]) if cache[k] is not None else float("nan") for k in keys]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--download", action="store_true", help="download the boundaries from HDX first")
@@ -120,6 +144,9 @@ def main() -> None:
     govs = load_governorates()
     df = grid_points(govs, args.spacing_m)
     log.info("%d stations in %d governorates", len(df), df.gov_code.nunique())
+    df["elev_m"] = station_elevations(df)
+    log.info("elevation range %.0f .. %.0f m, missing %d", df.elev_m.min(), df.elev_m.max(),
+             df.elev_m.isna().sum())
     print(df.groupby(["region", "gov_name_en"]).size().to_string())
 
 
