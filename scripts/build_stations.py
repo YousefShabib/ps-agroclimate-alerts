@@ -32,6 +32,9 @@ ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw"
 BOUNDARIES = RAW / "boundaries" / "pse_admin2.geojson"
 OUT = ROOT / "data" / "stations" / "stations.csv"
+MAP_PNG = ROOT / "docs" / "stations_map.png"
+COLUMNS = ["station_id", "lat", "lon", "elev_m", "cell_id", "cell_lat", "cell_lon", "cell_elev_m",
+           "gov_code", "gov_name_en", "gov_name_ar", "region"]  # = contracts STATION_SCHEMA
 ELEV_CACHE = RAW / "elevation_cache.json"
 OPENTOPODATA = "https://api.opentopodata.org/v1/srtm90m"
 CELL_CACHE = RAW / "power_cells.json"
@@ -161,10 +164,37 @@ def cell_elevations(cells: pd.DataFrame) -> dict[str, float]:
     return cache
 
 
+def plot_map(df: pd.DataFrame, govs: list[dict]) -> None:
+    """Quick visual check: stations coloured by governorate, POWER cell centres as crosses."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(6, 9))
+    for g in govs:
+        polys = getattr(g["geom"], "geoms", [g["geom"]])
+        for poly in polys:
+            ax.plot(*poly.exterior.xy, color="grey", lw=0.6)
+    codes = {c: i for i, c in enumerate(sorted(df.gov_code.unique()))}
+    ax.scatter(df.lon, df.lat, s=3, c=df.gov_code.map(codes), cmap="tab20")
+    cells = df.drop_duplicates("cell_id")
+    ax.scatter(cells.cell_lon, cells.cell_lat, marker="x", s=80, c="black", label="POWER cell centre")
+    ax.set_title(f"{len(df)} virtual stations (2.5 km grid), {len(cells)} NASA POWER cells")
+    ax.set_xlabel("longitude")
+    ax.set_ylabel("latitude")
+    ax.set_aspect(1.18)
+    ax.legend(loc="upper left")
+    MAP_PNG.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(MAP_PNG, dpi=150, bbox_inches="tight")
+    log.info("saved %s", MAP_PNG)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--download", action="store_true", help="download the boundaries from HDX first")
     ap.add_argument("--spacing-m", type=float, default=2500.0)
+    ap.add_argument("--plot", action="store_true", help="also save docs/stations_map.png")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
@@ -187,6 +217,13 @@ def main() -> None:
     log.info("%d POWER cells", len(distinct))
     print(df.groupby("cell_id").agg(stations=("station_id", "size"),
                                     cell_elev_m=("cell_elev_m", "first")).to_string())
+
+    assert df[COLUMNS].notna().all().all(), "stations.csv must not contain nulls"
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    df[COLUMNS].to_csv(OUT, index=False)
+    log.info("saved %s (%d rows)", OUT, len(df))
+    if args.plot:
+        plot_map(df, govs)
     print(df.groupby(["region", "gov_name_en"]).size().to_string())
 
 
