@@ -1,0 +1,70 @@
+# Mawsim Stream - alert thresholds and analysis constants. CONTRACT FILE.
+# Owner: Yousef (main repo). Do not edit in a member repo. Change only through a DECISIONS.md entry.
+# All temperatures are the elevation-corrected value t2m_corr (deg C). Rain is precip in mm.
+version: 1
+
+local_day:
+  utc_offset_hours: 2          # fixed UTC+2, DST ignored (documented limitation)
+  spark_window_start: "22 hours"  # window(ts, "1 day", "1 day", "22 hours") starts at 00:00 local
+
+lapse_rate_c_per_m: -0.0065    # t2m_corr = t2m + lapse_rate * (elev_m - cell_elev_m)
+
+season:
+  start_month: 9               # agricultural season runs 1 Sep -> 31 Aug, label "2021-22"
+  start_day: 1
+  wet_months: [10, 11, 12, 1, 2, 3, 4]   # dry spells are counted only in these months
+
+alerts:
+  frost:
+    window: "12 hours"
+    slide: "1 hour"
+    temp_below_c: 0.0
+    min_hours: 2               # >= 2 hours below 0 inside the 12 h window -> frost (warning)
+  severe_frost:
+    window: "12 hours"
+    slide: "1 hour"
+    temp_below_c: -2.0
+    min_hours: 1               # any hour below -2 inside the 12 h window -> severe_frost (severe)
+  heat:
+    window: "1 day"            # local day, tumbling
+    temp_above_c: 35.0
+    min_hours: 3               # >= 3 hours above 35 in the local day -> heat (warning)
+  heavy_rain:
+    window: "24 hours"
+    slide: "1 hour"
+    min_mm: 20.0               # >= 20 mm inside 24 h -> heavy_rain (warning)
+  dry_spell:
+    dry_day_below_mm: 1.0      # a local day with < 1 mm is a dry day
+    min_consecutive_days: 10   # >= 10 consecutive dry days in wet_months -> dry_spell (warning)
+  sowing_window_open:
+    not_before: "09-01"        # month-day, start of season
+    rain_mm: 25.0
+    within_days: 10            # first time >= 25 mm falls within 10 consecutive days -> sowing_window_open (info)
+
+forecast_alerts:
+  horizon_hours: 48            # Q5 uses the same rules as above, applied to forecast hours
+
+normals:
+  baseline_seasons: ["2001-02", "2024-25"]   # inclusive range of seasons used for p20 / median / p80
+  current_season: "2026-27"
+
+  drier_than_normal_below_percentile: 20
+
+governorate_alert_hours:      # Q4: an hour counts as an alert-hour of this event_type
+  frost_hour: {t2m_corr_below: 0.0}
+  heat_hour: {t2m_corr_above: 35.0}
+  wet_hour: {precip_at_least_mm: 1.0}
+  hll_rsd_default: 0.02
+  hll_rsd_experiment: [0.01, 0.02, 0.05]
+
+pds:
+  bloom_p: 0.01
+  bloom_n_full_history: 210000000
+  bloom_n_one_season: 4000000
+  cms_eps: 0.001
+  cms_delta: 0.01
+  topk_k: 10
+
+watermark:
+  default: "6 hours"
+  experiment: ["1 hour", "6 hours"]
