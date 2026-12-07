@@ -21,6 +21,7 @@ data/derived/
 data/raw/
 runs/
 *.zip
+dist/
 # os / editors
 .DS_Store
 .idea/
