@@ -15,3 +15,7 @@
 ## 2026-12-04 · POWER timestamps are stored as the end of the hour
 - **Context:** POWER hourly values are averages over an hour whose key (YYYYMMDDHH) is the start of that hour. The message contract says values describe the interval ending at `ts`.
 - **Decision:** `download_power.py` stores `ts` = key + 1 h. The replay sends that `ts` unchanged.
+
+## 2026-12-07 · Demo night is 17–18 Jan 2022, not Dec 2021
+- **Context:** in the committed sample, December 2021 has no hour below 0 °C at POWER-cell level. The coldest night is 17–18 Jan 2022 (4 of 8 cells below 0 °C, min −2.67 °C).
+- **Decision:** the progress-check demo replays `2022-01-16 → 2022-01-19`. The backup plan (if `streaming/` is not ready) uses `smoke/smoke_stream.py` on the same topic. See `docs/DEMO.md`.
