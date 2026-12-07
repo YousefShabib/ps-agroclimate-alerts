@@ -18,7 +18,7 @@ docker compose up -d                 # Kafka (localhost:9092) + MongoDB (localho
 ./scripts/create_topics.sh           # create the Kafka topics
 
 python3.11 -m venv .venv && source .venv/bin/activate
-pip install pyspark==3.5.10 confluent-kafka pymongo pandas pyarrow pyyaml
+pip install -r requirements.txt
 
 # smoke test: Kafka -> Spark windowed query -> MongoDB
 python smoke/smoke_producer.py
@@ -26,18 +26,70 @@ python smoke/smoke_stream.py
 ```
 ## Data and replay
 ```bash
-pip install -r requirements.txt
 python scripts/build_stations.py --plot        # 969 stations -> data/stations/stations.csv (committed)
 python scripts/load_stations.py                # -> MongoDB `stations`
 python scripts/download_power.py --sample      # one frost season -> data/sample/ (committed)
-python scripts/download_power.py --years 2001-2026   # full hourly history (not committed)
+python scripts/download_power.py --years 2001-2026   # full hourly history (not committed, see below)
 
 # replay history into Kafka at a controlled rate
-python producers/replay_producer.py --start 2021-12-15 --end 2021-12-25 --rate 2000
+python producers/replay_producer.py --start 2022-01-16 --end 2022-01-19 --rate 2000
 python producers/replay_producer.py --parquet data/sample/power_hourly_sample.parquet \
     --start 2021-12-01 --end 2021-12-31 --rate 5000
 ```
-Streaming and dashboard commands will be added here as they land.
+
+## Producers
+| Script | Topic | What |
+|---|---|---|
+| `producers/replay_producer.py` | `weather.hourly` | NASA POWER history, one message per station and hour, rate-limited |
+| `producers/live_producer.py` | `weather.now` | Open-Meteo current conditions every 15 min (one request for all 8 cells) |
+| `producers/forecast_producer.py` | `weather.forecast` | Open-Meteo 48 h hourly forecast every 60 min |
+
+```bash
+# replay with late and duplicate injection (experiments); ground truth -> runs/<run_id>.json
+python producers/replay_producer.py --start 2021-11-01 --end 2022-03-31 --rate 5000 \
+    --late-rate 0.05 --max-delay-h 6 --dup-rate 0.02 --seed 42
+
+# live feeds (Ctrl+C to stop; --once for a single poll)
+python producers/live_producer.py
+python producers/forecast_producer.py
+```
+While the replay runs it listens to `control.replay` (the dashboard will send these in T24):
+```bash
+echo '{"command":"set_rate","rate":5000,"to_ts":null,"issued_ts":"'$(date -u +%FT%TZ)'"}' | \
+  docker exec -i mawsim-kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic control.replay
+```
+Commands: `set_rate` (`rate`), `pause`, `resume`, `jump` (`to_ts`). Every producer writes a row to MongoDB `pipeline_metrics` (every 10 s for the replay, every poll for live/forecast).
+
+## Dashboard
+```bash
+streamlit run dashboard/app.py                     # reads MongoDB `mawsim` (pipeline output)
+
+# before the streaming jobs write real alerts: fill a separate dev database and point the dashboard at it
+python dashboard/seed_dev_data.py                  # -> mawsim_dev (never touches mawsim)
+MONGO_DB=mawsim_dev streamlit run dashboard/app.py
+```
+Open http://localhost:8501. Filters: stream (replay / live), governorates, station. It refreshes every 5 s.
+
+### Full NASA POWER history (2001 → latest)
+Not in git. Two ways to get `data/power/hourly/`:
+
+1. **Download it yourself** (208 requests, one per cell and year; resumable, files that exist are skipped):
+   ```bash
+   python scripts/download_power.py --years 2001-2026
+   ```
+2. **Unzip the prepared copy:** [`power_hourly_2001-2026.zip` on Google Drive](https://drive.google.com/file/d/143IJPHn5-Yihq22jvZMmi8y90OA3dkhv/view?usp=sharing) (27 MB, anyone with the link)
+   ```bash
+   mkdir -p data/power && unzip power_hourly_2001-2026.zip -d data/power   # -> data/power/hourly/year=YYYY/<cell_id>.parquet
+   ```
+
+| | Value |
+|---|---|
+| Period | 2001-01-01 01:00 → 2026-12-03 00:00 UTC (`ts` = end of hour) |
+| Files | 208 Parquet = 26 years × 8 POWER cells |
+| Rows | 1,817,664 cell-hours (≈ 220 M station-hours after B1 expansion to 969 stations) |
+| Quality | 0 missing values, 0 duplicate hours, no gaps |
+| Size | 33 MB Parquet, 27 MB zip |
+| SHA-256 of the zip | `b49bcf23a98ea6e05c2dcc76b8d0cc2333617dfafdabead879183fa37b7e5f15` |
 
 ## Progress-check demo
 Script, replay window (cold night 17–18 Jan 2022) and a backup plan: [docs/DEMO.md](docs/DEMO.md).
@@ -53,6 +105,8 @@ Script, replay window (cold night 17–18 Jan 2022) and a backup plan: [docs/DEM
 |---|---|
 | `contracts/` | Shared message schemas and alert thresholds |
 | `scripts/` | Setup and data scripts |
+| `producers/` | Replay, live and forecast producers |
+| `dashboard/` | Streamlit dashboard |
 | `smoke/` | Environment smoke test |
 | `docs/` | Architecture and contracts |
 | `streaming/` | Spark Structured Streaming jobs (integrated later) |

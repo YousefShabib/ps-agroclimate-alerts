@@ -7,3 +7,8 @@
 | T06 | NASA POWER hourly download + sample (Nov 2021 - Mar 2022) | done (`phase-1-mvp`) |
 | T07 | Replay producer v1 (rate limited, contract-exact messages) | done (`phase-1-mvp`) |
 | T12 | Integration I1 + progress-check rehearsal | partial: my side verified end to end on 7 Dec (replay → Kafka → Spark → MongoDB, contract parse 0 errors); demo script + backup plan in `docs/DEMO.md`. **Risk:** `mawsim-streaming` and `mawsim-analytics` not pushed yet, so no subtree yet |
+| T13 | Replay producer v2: `--dup-rate`, `--late-rate`/`--max-delay-h`, `--seed`; `control.replay` (set_rate, pause, resume, jump); `pipeline_metrics` every 10 s; ground truth in `runs/<run_id>.json` + `_injected.csv` | done (`phase-2-core`), tested live on 7 Dec |
+| T14 | Live producer (Open-Meteo current → `weather.now`, 15 min) and forecast producer (48 h → `weather.forecast`, 60 min), one request for all 8 cells | done (`phase-2-core`), tested live on 7 Dec |
+| T15 | Full POWER history 2001-01-01 → 2026-12-03: 208 files, 1,817,664 cell-hours, 0 nulls, 0 gaps; README section; zip 27 MB in `dist/` | done (`phase-2-core`), zip on Google Drive, linked in the README |
+| T16 | Dashboard v1 (Streamlit): stream + governorate filters, station map coloured by latest alert, latest 50 alerts, frost-window chart, 5 s auto-refresh; `dashboard/seed_dev_data.py` fills `mawsim_dev` for testing | done (`phase-2-core`), checked in the browser on dev data |
+
