@@ -77,7 +77,7 @@ Not in git. Two ways to get `data/power/hourly/`:
    ```bash
    python scripts/download_power.py --years 2001-2026
    ```
-2. **Unzip the prepared copy:** `power_hourly_2001-2026.zip`, link: _(added by Yousef)_
+2. **Unzip the prepared copy:** [`power_hourly_2001-2026.zip` on Google Drive](https://drive.google.com/file/d/143IJPHn5-Yihq22jvZMmi8y90OA3dkhv/view?usp=sharing) (27 MB, anyone with the link)
    ```bash
    mkdir -p data/power && unzip power_hourly_2001-2026.zip -d data/power   # -> data/power/hourly/year=YYYY/<cell_id>.parquet
    ```
