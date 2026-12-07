@@ -19,3 +19,16 @@
 ## 2026-12-07 · Demo night is 17–18 Jan 2022, not Dec 2021
 - **Context:** in the committed sample, December 2021 has no hour below 0 °C at POWER-cell level. The coldest night is 17–18 Jan 2022 (4 of 8 cells below 0 °C, min −2.67 °C).
 - **Decision:** the progress-check demo replays `2022-01-16 → 2022-01-19`. The backup plan (if `streaming/` is not ready) uses `smoke/smoke_stream.py` on the same topic. See `docs/DEMO.md`.
+
+## 2026-12-07 · Producer rows in `pipeline_metrics` carry extra optional fields
+- **Context:** the contract lists the Spark progress fields. A producer has no batches or watermark, but the dashboard needs its rate, event time and injected counts.
+- **Decision:** producer rows use the contract `_id` (`component|run_id|batch_id`), `component`, `ts`, `num_input_rows`, `input_rows_per_sec`, plus the optional fields `run_id`, `batch_id`, `sent`, `target_rate`, `event_ts`, `paused`, `injected {late, duplicate}`, `pending_injected` (replay) and `cells`, `issued_ts` (live/forecast). `batch_id` = the 10 s reporting interval (replay) or the poll number (live/forecast).
+
+## 2026-12-07 · Replay injection ground truth and control rules
+- **Context:** Ansam (Bloom dedup, watermark) and Beesan (FPR) must know exactly which messages were injected.
+- **Decision:** a late message is the original sent later (same `event_id`, counted once); a duplicate is an extra copy (same `event_id`). Ground truth goes to `runs/<run_id>.json` (counts) and `runs/<run_id>_injected.csv` (`event_id, inject, delay_h_or_gap_msgs`). `--seed` makes a run reproducible. Control commands issued before the producer started are ignored, so an old command left in `control.replay` cannot change a new run.
+
+## 2026-12-07 · Dashboard development database and map colours
+- **Context:** the dashboard must be built before Q2 writes real alerts.
+- **Decision:** `dashboard/seed_dev_data.py` writes contract-shaped documents (pandas version of Q2 on the sample) into `mawsim_dev` only; it refuses `mawsim`. The map uses 3 colour classes + grey (frost, heat, water-related, none), and marker size for severity, because a map is an "all pairs" palette where more than 3 hues are not colour-blind safe.
+
