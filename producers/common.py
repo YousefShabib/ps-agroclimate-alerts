@@ -36,6 +36,36 @@ def now_iso_ms() -> str:
     return iso_ms(datetime.now(timezone.utc))
 
 
+def mongo_db(uri: str | None = None, name: str | None = None):
+    """The project database (env MONGO_URI / MONGO_DB, default mongodb://localhost:27017 / mawsim)."""
+    from pymongo import MongoClient
+    client = MongoClient(uri or os.getenv("MONGO_URI", "mongodb://localhost:27017"),
+                         serverSelectionTimeoutMS=3000)
+    return client[name or os.getenv("MONGO_DB", "mawsim")]
+
+
+def metrics_sink(collection: str = "pipeline_metrics"):
+    """Return f(doc) that upserts a pipeline_metrics row by _id, or None if MongoDB is unreachable.
+
+    Producers must keep running when MongoDB is down, so write errors are logged, never raised.
+    """
+    import logging
+    log = logging.getLogger("metrics")
+    try:
+        coll = mongo_db()[collection]
+        coll.database.client.admin.command("ping")
+    except Exception as e:  # noqa: BLE001 - any connection problem means "no metrics"
+        log.warning("MongoDB not reachable, %s disabled: %s", collection, e)
+        return None
+
+    def write(doc: dict) -> None:
+        try:
+            coll.replace_one({"_id": doc["_id"]}, doc, upsert=True)
+        except Exception as e:  # noqa: BLE001
+            log.warning("could not write %s: %s", collection, e)
+    return write
+
+
 def make_producer(bootstrap: str | None = None) -> Producer:
     return Producer({
         "bootstrap.servers": bootstrap or os.getenv("KAFKA_BOOTSTRAP", "localhost:9092"),
