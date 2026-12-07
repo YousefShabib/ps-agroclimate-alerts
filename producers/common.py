@@ -74,3 +74,42 @@ def make_producer(bootstrap: str | None = None) -> Producer:
         "queue.buffering.max.messages": 500000,
         "compression.type": "lz4",
     })
+
+
+def publish(producer: Producer, topic: str, msgs: list[dict]) -> int:
+    """Send JSON messages keyed by station_id; returns how many were queued."""
+    import json
+    for m in msgs:
+        while True:
+            try:
+                producer.produce(topic, key=m["station_id"], value=json.dumps(m))
+                break
+            except BufferError:
+                producer.poll(0.1)
+        producer.poll(0)
+    producer.flush(30)
+    return len(msgs)
+
+
+def poll_forever(poll, every_s: float, once: bool = False) -> None:
+    """Call poll() now and then every `every_s` seconds, aligned to the wall clock.
+
+    Errors in one poll are logged and the loop keeps going (a live feed must not die on one
+    failed HTTP call). Ctrl+C stops it.
+    """
+    import logging
+    import time
+    log = logging.getLogger("poller")
+    try:
+        while True:
+            try:
+                poll()
+            except Exception:  # noqa: BLE001
+                log.exception("poll failed, will retry at the next interval")
+            if once:
+                return
+            sleep = every_s - (time.time() % every_s) + 30   # 30 s after the slot: data is ready
+            log.info("next poll in %.0f s", sleep)
+            time.sleep(sleep)
+    except KeyboardInterrupt:
+        log.info("stopped by user")
