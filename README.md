@@ -39,6 +39,15 @@ python producers/replay_producer.py --parquet data/sample/power_hourly_sample.pa
 ```
 Streaming and dashboard commands will be added here as they land.
 
+## Progress-check demo
+Script, replay window (cold night 17–18 Jan 2022) and a backup plan: [docs/DEMO.md](docs/DEMO.md).
+
+## Troubleshooting
+| Symptom | Fix |
+|---|---|
+| `Java gateway process exited` | Spark 3.5 needs Java 17: `export JAVA_HOME=$(/usr/libexec/java_home -v 17)` |
+| Python/Spark write to MongoDB but `docker exec mawsim-mongo mongosh` shows nothing | Another MongoDB on the laptop holds `127.0.0.1:27017`. Check `lsof -nP -iTCP:27017 -sTCP:LISTEN`, stop it, re-run `load_stations.py` |
+
 ## Repository layout
 | Path | What |
 |---|---|
