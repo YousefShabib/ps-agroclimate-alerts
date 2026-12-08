@@ -11,4 +11,4 @@
 | T14 | Live producer (Open-Meteo current → `weather.now`, 15 min) and forecast producer (48 h → `weather.forecast`, 60 min), one request for all 8 cells | done (`phase-2-core`), tested live on 7 Dec |
 | T15 | Full POWER history 2001-01-01 → 2026-12-03: 208 files, 1,817,664 cell-hours, 0 nulls, 0 gaps; README section; zip 27 MB in `dist/` | done (`phase-2-core`), zip on Google Drive, linked in the README |
 | T16 | Dashboard v1 (Streamlit): stream + governorate filters, station map coloured by latest alert, latest 50 alerts, frost-window chart, 5 s auto-refresh; `dashboard/seed_dev_data.py` fills `mawsim_dev` for testing | done (`phase-2-core`), checked in the browser on dev data |
-
+| T25 | `scripts/run_all.sh` (+ `--smoke`, `scripts/smoke_check.py`), GitHub Actions CI, README quick start | partial (`phase-3-final`): script + CI done, smoke PASS on 8 Dec (46,512 msgs, 57,171 windows in range) with the fallback stream; switches to Q1–Q4 automatically once `streaming/` exists. Left: architecture image, owners table and results summary in the README (T32/T36) |

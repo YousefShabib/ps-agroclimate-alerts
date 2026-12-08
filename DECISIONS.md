@@ -32,3 +32,6 @@
 - **Context:** the dashboard must be built before Q2 writes real alerts.
 - **Decision:** `dashboard/seed_dev_data.py` writes contract-shaped documents (pandas version of Q2 on the sample) into `mawsim_dev` only; it refuses `mawsim`. The map uses 3 colour classes + grey (frost, heat, water-related, none), and marker size for severity, because a map is an "all pairs" palette where more than 3 hues are not colour-blind safe.
 
+## 2026-12-08 · `run_all.sh` works before and after the team folders are integrated
+- **Context:** T25 needs one script that starts everything, but `streaming/` (Q1–Q4) is not pulled in yet, and a smoke check must not pass on leftovers from older runs.
+- **Decision:** `run_all.sh` starts the Spark jobs only if `streaming/mawsim_streaming/jobs/` exists; otherwise `--smoke` uses `smoke/smoke_stream.py`. `scripts/smoke_check.py` counts only documents whose event time falls in the replayed days (`readings_hourly.ts`, `window_start`), and checks the producer sent every message (`runs/<run_id>.json`). Alerts are a warning, not a failure, because a short replay may legitimately have none. CI runs `streaming/tests` and `analytics/tests` only when those folders exist, so it is green now and covers them after the subtree pull.
