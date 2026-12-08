@@ -1,0 +1,55 @@
+# T25: unit tests for the main repo and both member folders. No Kafka or MongoDB needed:
+# the tests cover pure functions (and Spark logic on small batch DataFrames in streaming/).
+name: CI
+
+on:
+  push:
+    branches: [main, "phase-*"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            streaming/requirements.txt
+            analytics/requirements.txt
+
+      - uses: actions/setup-java@v4        # Spark 3.5 runs on Java 17
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          for d in streaming analytics; do
+            if [ -f "$d/requirements.txt" ]; then pip install -r "$d/requirements.txt"; fi
+          done
+
+      - name: Shell scripts parse
+        run: bash -n scripts/run_all.sh scripts/create_topics.sh
+
+      - name: pytest tests/ (producers, contracts, stations, dashboard)
+        run: pytest -q tests
+
+      - name: pytest streaming/tests (Ansam)
+        if: hashFiles('streaming/tests/**') != ''
+        env:
+          PYTHONPATH: ${{ github.workspace }}/streaming:${{ github.workspace }}/analytics
+        run: pytest -q streaming/tests
+
+      - name: pytest analytics/tests (Beesan)
+        if: hashFiles('analytics/tests/**') != ''
+        env:
+          PYTHONPATH: ${{ github.workspace }}/analytics
+        run: pytest -q analytics/tests
