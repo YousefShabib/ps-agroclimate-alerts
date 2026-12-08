@@ -1,6 +1,7 @@
 """ENVIRONMENT SMOKE TEST ONLY - not project code.
 Kafka -> parse -> watermark -> 12 h sliding window (frost hours) -> MongoDB via foreachBatch upsert.
 Run: python smoke/smoke_stream.py   (stops by itself after ~60 s)
+Env: SMOKE_SECONDS (run time, default 60), SMOKE_CKPT (checkpoint dir, default /tmp/mawsim_smoke_ckpt).
 """
 import os, sys
 from pathlib import Path
@@ -40,8 +41,8 @@ def sink(df, batch_id):
     print(f"batch {batch_id}: {out.count()} window rows upserted")
 
 q = (w.writeStream.outputMode("update").foreachBatch(sink)
-     .option("checkpointLocation", "/tmp/mawsim_smoke_ckpt").trigger(processingTime="5 seconds").start())
-q.awaitTermination(60)
+     .option("checkpointLocation", os.getenv("SMOKE_CKPT", "/tmp/mawsim_smoke_ckpt")).trigger(processingTime="5 seconds").start())
+q.awaitTermination(int(os.getenv("SMOKE_SECONDS", "60")))
 p = q.lastProgress or {}
 print("last progress: input rows", p.get("numInputRows"), "| state ops", p.get("stateOperators"))
 q.stop(); spark.stop()
