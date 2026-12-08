@@ -1,5 +1,7 @@
 # Palestine Agro-Climate Alerts
 
+[![CI](https://github.com/YousefShabib/ps-agroclimate-alerts/actions/workflows/ci.yml/badge.svg)](https://github.com/YousefShabib/ps-agroclimate-alerts/actions/workflows/ci.yml)
+
 A streaming big data pipeline that turns NASA weather data into near-real-time agro-climate alerts for ~960 virtual stations across Palestine. It raises frost, heat, heavy-rain, dry-spell and sowing-window alerts, and adds season-vs-normal and 25-year trend analytics.
 
 **Stack:** Kafka · Spark Structured Streaming · Spark SQL · Bloom filter / Count-Min Sketch / HyperLogLog · MongoDB · Streamlit
@@ -11,18 +13,40 @@ NASA POWER / Open-Meteo → Python producers → Kafka → Spark Structured Stre
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Interfaces: [docs/CONTRACTS.md](docs/CONTRACTS.md)
 
 ## Quick start
-Requirements: Docker, Python 3.11, Java 17.
+Requirements: Docker (with Compose v2), Python 3.11, Java 17.
 
+```bash
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+./scripts/run_all.sh --smoke         # ~4 min: whole pipeline on a 2-day replay, then checks MongoDB counts
+./scripts/run_all.sh                 # full run: replay 16-19 Jan 2022 + dashboard on http://localhost:8501
+```
+`run_all.sh` starts, in order: Kafka + MongoDB (`docker compose up -d --wait`), the Kafka topics, the
+969 stations in MongoDB, the Spark jobs Q1–Q4 for the replay stream (from `streaming/`), the replay
+producer and the dashboard. Ctrl+C stops every process it started; Kafka and MongoDB keep running
+(`docker compose down` stops them). Logs go to `logs/run_all/`. Options: `--start`, `--end`, `--rate`,
+`--no-dashboard`; `./scripts/run_all.sh --help` lists them.
+
+`--smoke` passes when the producer sent every message and MongoDB has rows whose event time falls in
+the replayed days (`scripts/smoke_check.py`). Until `streaming/` is integrated it uses
+`smoke/smoke_stream.py` (Kafka → 12 h frost window → database `mawsim_smoke`) instead of Q1–Q4.
+
+Step by step, without the script:
 ```bash
 docker compose up -d                 # Kafka (localhost:9092) + MongoDB (localhost:27017)
 ./scripts/create_topics.sh           # create the Kafka topics
-
-python3.11 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+python scripts/load_stations.py      # 969 stations -> MongoDB
 
 # smoke test: Kafka -> Spark windowed query -> MongoDB
 python smoke/smoke_producer.py
 python smoke/smoke_stream.py
+```
+
+Tests run on every push and pull request (GitHub Actions, `.github/workflows/ci.yml`): Python 3.11 +
+Java 17, `pytest` in `tests/`, `streaming/tests/` and `analytics/tests/`. No Kafka or MongoDB needed.
+```bash
+pytest -q tests
 ```
 ## Data and replay
 ```bash
@@ -98,6 +122,7 @@ Script, replay window (cold night 17–18 Jan 2022) and a backup plan: [docs/DEM
 | Symptom | Fix |
 |---|---|
 | `Java gateway process exited` | Spark 3.5 needs Java 17: `export JAVA_HOME=$(/usr/libexec/java_home -v 17)` |
+| `run_all.sh`: `A local mongod listens on port 27017` | Same cause as the next row: stop the MongoDB installed on the laptop |
 | Python/Spark write to MongoDB but `docker exec mawsim-mongo mongosh` shows nothing | Another MongoDB on the laptop holds `127.0.0.1:27017`. Check `lsof -nP -iTCP:27017 -sTCP:LISTEN`, stop it, re-run `load_stations.py` |
 
 ## Repository layout
