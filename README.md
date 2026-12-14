@@ -77,7 +77,7 @@ python producers/replay_producer.py --start 2021-11-01 --end 2022-03-31 --rate 5
 python producers/live_producer.py
 python producers/forecast_producer.py
 ```
-While the replay runs it listens to `control.replay` (the dashboard will send these in T24):
+While the replay runs it listens to `control.replay`. The dashboard's **Pipeline health** page has buttons for this (pause / resume, set rate, jump to a day and hour), and shows when the producer confirms. From a shell:
 ```bash
 echo '{"command":"set_rate","rate":5000,"to_ts":null,"issued_ts":"'$(date -u +%FT%TZ)'"}' | \
   docker exec -i mawsim-kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic control.replay
@@ -97,7 +97,7 @@ Open http://localhost:8501. It refreshes every 5 s. The stream (replay / live) i
 | Page | Shows | MongoDB |
 |---|---|---|
 | Alerts | headline numbers, station map coloured by latest alert, latest 50 alerts, frost windows of one station | `alerts`, `window_aggregates`, `stations` |
-| Pipeline health | status of every producer and Spark query (running / paused / no recent report), producer rate vs Q1 read rate, micro-batch duration, late rows dropped by the watermark, state size; table view of every row | `pipeline_metrics` |
+| Pipeline health | replay control panel (pause / resume, rate, jump; confirmed from the producer's next report), status of every producer and Spark query (running / paused / no recent report), producer rate vs Q1 read rate, micro-batch duration, late rows dropped by the watermark, state size; table view of every row | `pipeline_metrics` |
 
 `seed_dev_data.py --metrics-only` refreshes 30 minutes of simulated `pipeline_metrics` (labelled as simulated on the page).
 
