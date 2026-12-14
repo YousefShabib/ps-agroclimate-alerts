@@ -3,6 +3,9 @@
 > **ملخص:** هون كل مرحلة من المصدر لحد لوحة التحكم، وكل streaming query شو بيقرأ، شو بيعمل، ووين بيكتب. الأسماء الدقيقة (topics وحقول وcollections) موجودة في `CONTRACTS.md`.
 
 ## 1. Pipeline
+![Architecture](architecture.png)
+
+The image is drawn by `python scripts/draw_architecture.py`. The same flow as mermaid:
 ```mermaid
 flowchart LR
   subgraph Sources
