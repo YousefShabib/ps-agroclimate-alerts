@@ -135,7 +135,15 @@ Script, replay window (cold night 17–18 Jan 2022) and a backup plan: [docs/DEM
 | `smoke/` | Environment smoke test |
 | `docs/` | Architecture and contracts |
 | `streaming/` | Spark Structured Streaming jobs (integrated later) |
-| `analytics/` | Probabilistic data structures and Spark SQL batch jobs (integrated later) |
+| `analytics/` | Beesan's [mawsim-analytics](https://github.com/Beesanjian10/mawsim-analytics) (git subtree): `mawsim_pds` (Bloom filter, Count-Min Sketch + Top-K, HyperLogLog sizing); Spark SQL batch jobs to come |
+
+### Team folders (git subtree)
+`streaming/` and `analytics/` are copies of the members' own repos, with their full commit history.
+Edit them only in the member repos; pull their new commits into this repo with:
+```bash
+git subtree pull --prefix analytics https://github.com/Beesanjian10/mawsim-analytics.git main -m "I2: pull mawsim-analytics"
+```
+`mawsim_pds` is importable with `pip install -e analytics` (or `PYTHONPATH=analytics`).
 
 ## Team
 Yousef Shabib (lead: data, producers, dashboard, integration) · Ansam Jamal (streaming and storage) · Beesan Jian (probabilistic data structures and Spark SQL)
