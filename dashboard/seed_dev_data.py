@@ -8,8 +8,12 @@ Documents follow docs/CONTRACTS.md §4 exactly (same _id formats, BSON dates).
 It writes to the database `mawsim_dev` by default, never to `mawsim`, so it cannot mix with real
 pipeline output. Run the dashboard against it with MONGO_DB=mawsim_dev.
 
+It also writes 30 minutes of simulated `pipeline_metrics` rows ending now (replay producer + Q1-Q4),
+shaped like the producer rows and the Spark progress rows of the contract, for the Pipeline health page.
+
 Run:
     python dashboard/seed_dev_data.py                       # 16-19 Jan 2022, db mawsim_dev
+    python dashboard/seed_dev_data.py --metrics-only        # refresh only the simulated metrics
     MONGO_DB=mawsim_dev streamlit run dashboard/app.py
 """
 from __future__ import annotations
@@ -20,6 +24,7 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from pymongo import MongoClient, ReplaceOne
 
@@ -91,6 +96,45 @@ def to_alert_docs(w: pd.DataFrame, kind: str, col: str, threshold: float, severi
     return out
 
 
+# Spark query profile for the simulation: (median batch ms, spread, state rows at plateau,
+# late rows dropped per batch on average). Q2-Q4 window queries keep state; Q1 dedup keeps ids.
+QUERY_PROFILE = {"Q1-replay": (650, 90, 48_000, 0.4), "Q2-replay": (1450, 260, 17_400, 2.5),
+                 "Q3-replay": (900, 150, 969, 0.0), "Q4-replay": (1100, 200, 192, 1.0)}
+
+
+def metrics_docs(now: datetime, minutes: int = 30, rate: int = 1500, seed: int = 7,
+                 start_event: datetime = datetime(2021, 11, 1, 1, tzinfo=timezone.utc)) -> list[dict]:
+    # 30 min at 1,500 msg/s replays ~116 days: 1 Nov 2021 -> late Feb 2022, inside the sample season
+    """Simulated pipeline_metrics rows: replay producer every 10 s, each query every ~5 s."""
+    rng = np.random.default_rng(seed)
+    run_id = "dev-" + now.strftime("%Y%m%dT%H%M%SZ")
+    t0 = now - timedelta(minutes=minutes)
+    docs, sent = [], 0
+    for b in range(minutes * 6 + 1):
+        ts = t0 + timedelta(seconds=10 * b)
+        n = int(rng.normal(rate, rate * 0.01)) * 10
+        sent += n
+        docs.append({"_id": f"replay_producer|{run_id}|{b}", "component": "replay_producer", "run_id": run_id,
+                     "batch_id": b, "ts": ts, "num_input_rows": n, "input_rows_per_sec": round(n / 10, 1),
+                     "sent": sent, "target_rate": rate, "paused": False,
+                     "event_ts": iso(start_event + timedelta(hours=sent // 969)),
+                     "injected": {"late": int(sent * 0.05), "duplicate": int(sent * 0.02)}})
+    for q, (ms, sd, plateau, drop) in QUERY_PROFILE.items():
+        state = 0.0
+        for b in range(minutes * 12):
+            ts = t0 + timedelta(seconds=5 * b + 2)
+            n = int(max(0, rng.normal(rate * 5, rate * 0.25)))
+            dur = max(120.0, rng.normal(ms, sd))
+            state += (plateau - state) * 0.08
+            docs.append({"_id": f"{q}|{run_id}|{b}", "component": q, "run_id": run_id, "batch_id": b, "ts": ts,
+                         "num_input_rows": n, "input_rows_per_sec": round(n / 5, 1),
+                         "processed_rows_per_sec": round(n / (dur / 1000), 1),
+                         "batch_duration_ms": int(dur),
+                         "num_rows_dropped_by_watermark": int(rng.poisson(drop)), "state_rows": int(state),
+                         "watermark": iso(start_event + timedelta(hours=max(0, sent // 969 - 6)))})
+    return docs
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--start", type=date.fromisoformat, default=date(2022, 1, 16))
@@ -98,14 +142,24 @@ def main() -> None:
     ap.add_argument("--stream", default="replay")
     ap.add_argument("--mongo-uri", default=os.getenv("MONGO_URI", "mongodb://localhost:27017"))
     ap.add_argument("--db", default="mawsim_dev", help="target database (default mawsim_dev)")
+    ap.add_argument("--metrics-only", action="store_true", help="only refresh the simulated pipeline_metrics")
     args = ap.parse_args()
     if args.db == "mawsim":
         raise SystemExit("refusing to write fake documents into the real database `mawsim`")
 
+    db = MongoClient(args.mongo_uri)[args.db]
+    now = datetime.now(timezone.utc)
+    db.pipeline_metrics.delete_many({"run_id": {"$regex": "^dev-"}})
+    mdocs = metrics_docs(now)
+    db.pipeline_metrics.insert_many(mdocs)
+    db.pipeline_metrics.create_index([("component", 1), ("ts", -1)])
+    print(f"{args.db}.pipeline_metrics: {len(mdocs)} simulated rows (last 30 min)")
+    if args.metrics_only:
+        return
+
     schemas, th = load_contracts()
     stations = pd.read_csv(ROOT / "data" / "stations" / "stations.csv", dtype={"station_id": str})
     df = station_hours(args.start, args.end, stations, th["lapse_rate_c_per_m"])
-    now = datetime.now(timezone.utc)
     f12 = windows(df, 12, args.stream)
     r24 = windows(df, 24, args.stream)
     a = th["alerts"]
@@ -117,7 +171,6 @@ def main() -> None:
                   + to_alert_docs(r24, "heavy_rain", "rain_mm", a["heavy_rain"]["min_mm"], "warning", "mm",
                                   schemas.SCHEMA_VERSION, now))
 
-    db = MongoClient(args.mongo_uri)[args.db]
     st_docs = [{"_id": r["station_id"], **r, "loc": {"type": "Point", "coordinates": [r["lon"], r["lat"]]}}
                for r in stations.to_dict("records")]
     for name, docs in [("stations", st_docs), ("window_aggregates", win_docs), ("alerts", alert_docs)]:

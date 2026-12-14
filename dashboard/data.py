@@ -125,3 +125,158 @@ def feed_table(alerts: pd.DataFrame, stations: pd.DataFrame, n: int = 50) -> pd.
     a = alerts.sort_values("created_ts", ascending=False).head(n)
     a = a.merge(stations[["station_id", "gov_name_en"]], on="station_id", how="left")
     return a[[c for c in cols if c in a.columns]]
+
+
+# ------------------------------------------------------------------ pipeline health (T24) --
+# Colour follows the component's role, never its rank, so a filter never repaints a line.
+# Categorical slots 1-7 in fixed order (dataviz reference palette, light mode).
+ROLE_COLOR = {"producer": "#257de0", "Q1": "#f47230", "Q2": "#00b894", "Q3": "#f2a600",
+              "Q4": "#ee7fac", "Q5": "#008a17", "forecast_producer": "#6a4ce2"}
+STREAM_PRODUCERS = {"replay": ["replay_producer"], "live": ["live_producer", "forecast_producer"]}
+STREAM_QUERY_SUFFIX = {"replay": "replay", "live": "(live|forecast)"}
+# a component is "running" while it reports at least this often (3x its normal interval)
+STALE_AFTER_S = {"replay_producer": 60, "live_producer": 20 * 60, "forecast_producer": 75 * 60}
+QUERY_STALE_AFTER_S = 120
+METRIC_NUMBERS = ["num_input_rows", "input_rows_per_sec", "processed_rows_per_sec", "batch_duration_ms",
+                  "num_rows_dropped_by_watermark", "state_rows", "kafka_lag", "target_rate"]
+
+
+ROLE_COLOR_DARK = {"producer": "#338ced", "Q1": "#e76624", "Q2": "#00a888", "Q3": "#d28e05",
+                   "Q4": "#e24d8b", "Q5": "#0aac23", "forecast_producer": "#9887ef"}
+
+
+def component_role(component: str) -> str:
+    if component == "forecast_producer":
+        return "forecast_producer"
+    if component.endswith("_producer"):
+        return "producer"
+    return component.split("-", 1)[0]          # "Q2-replay" -> "Q2"
+
+
+def component_color(component: str, dark: bool = False) -> str:
+    return (ROLE_COLOR_DARK if dark else ROLE_COLOR).get(component_role(component), "#b0b0b0")
+
+
+def is_query(component: str) -> bool:
+    return not component.endswith("_producer")
+
+
+def _metrics_match(stream: str, since=None) -> dict:
+    q: dict = {"$or": [{"component": {"$in": STREAM_PRODUCERS[stream]}},
+                       {"component": {"$regex": f"^Q\\d+-{STREAM_QUERY_SUFFIX[stream]}$"}}]}
+    if since is not None:
+        q["ts"] = {"$gte": since}
+    return q
+
+
+def read_metrics(db, stream: str, since=None, limit: int = 20000) -> pd.DataFrame:
+    """pipeline_metrics rows of one stream (producers + Spark queries), oldest first."""
+    cols = {"_id": 0, "component": 1, "run_id": 1, "batch_id": 1, "ts": 1, "num_input_rows": 1,
+            "input_rows_per_sec": 1, "processed_rows_per_sec": 1, "batch_duration_ms": 1,
+            "num_rows_dropped_by_watermark": 1, "state_rows": 1, "watermark": 1, "kafka_lag": 1,
+            "target_rate": 1, "event_ts": 1, "paused": 1, "sent": 1}
+    docs = list(db.pipeline_metrics.find(_metrics_match(stream, since), cols).sort("ts", -1).limit(limit))
+    df = pd.DataFrame(docs)
+    if df.empty:
+        return df
+    df["ts"] = pd.to_datetime(df["ts"], utc=True)
+    for c in METRIC_NUMBERS:                    # producers have no batch fields, queries no target
+        df[c] = pd.to_numeric(df[c], errors="coerce") if c in df else float("nan")
+    return df.sort_values("ts").reset_index(drop=True)
+
+
+def rows_per_sec(m: pd.DataFrame) -> pd.Series:
+    """Arrival rate: producers' messages sent per second, queries' Kafka rows read per second
+    (Spark inputRowsPerSecond). processedRowsPerSecond is per-batch speed, not arrival, so it is not
+    compared with the producer."""
+    return m["input_rows_per_sec"].astype(float)
+
+
+def _truthy(v) -> bool:
+    return v is not None and not (isinstance(v, float) and pd.isna(v)) and bool(v)
+
+
+def component_status(m: pd.DataFrame, now) -> pd.DataFrame:
+    """One row per component: last report, its age, running / paused / idle, last rate."""
+    rows = []
+    rate = rows_per_sec(m)
+    for comp, g in m.groupby("component", sort=False):
+        last = g.iloc[-1]
+        age = (pd.Timestamp(now) - last.ts).total_seconds()
+        limit = STALE_AFTER_S.get(comp, QUERY_STALE_AFTER_S)
+        if age > limit:
+            status = "idle"
+        elif _truthy(last.get("paused")):
+            status = "paused"
+        else:
+            status = "running"
+        rows.append({"component": comp, "role": component_role(comp), "last_ts": last.ts,
+                     "age_s": age, "status": status, "rate": float(rate[g.index[-1]])})
+    order = {r: i for i, r in enumerate(ROLE_COLOR)}
+    return (pd.DataFrame(rows).assign(o=lambda d: d.role.map(order).fillna(99))
+            .sort_values(["o", "component"]).drop(columns="o").reset_index(drop=True))
+
+
+def break_gaps(ts: pd.Series, y: pd.Series, min_gap_s: float = 30) -> tuple[list, list]:
+    """x/y lists with a None where reports stop for a while, so separate runs are not joined."""
+    if ts.empty:
+        return [], []
+    d = ts.diff().dt.total_seconds()
+    gap = max(min_gap_s, 3 * float(d.median())) if d.notna().any() else min_gap_s
+    xs, ys = [], []
+    for t, v, dt in zip(ts, y, d):
+        if pd.notna(dt) and dt > gap:
+            xs.append(t); ys.append(None)
+        xs.append(t); ys.append(None if pd.isna(v) else float(v))
+    return xs, ys
+
+
+def _recent_median(g: pd.DataFrame, col: pd.Series, n: int = 6) -> float:
+    return float(col[g.index].tail(n).median())
+
+
+def throughput_title(m: pd.DataFrame) -> str:
+    rate = rows_per_sec(m)
+    prod = m[~m.component.map(is_query) & (m.component != "forecast_producer")]
+    q1 = m[m.component.str.startswith("Q1-")]
+    p = _recent_median(prod, rate) if not prod.empty else None
+    q = _recent_median(q1, rate) if not q1.empty else None
+    if p is not None and q is not None and p > 0:
+        verb = "keeps up" if q >= 0.9 * p else "falls behind"
+        return f"Q1 {verb}: it reads {q:,.0f} rows/s while the producer sends {p:,.0f} msg/s"
+    if p is not None:
+        tgt = prod.target_rate.dropna().iloc[-1] if "target_rate" in prod and prod.target_rate.notna().any() else None
+        name = prod.component.iloc[-1].replace("_", " ").capitalize()
+        return f"{name} sends {p:,.0f} msg/s" + (f" (target {tgt:,.0f})" if tgt else "")
+    if q is not None:
+        return f"Q1 processes {q:,.0f} rows/s"
+    return "Rows per second"
+
+
+def duration_title(m: pd.DataFrame) -> str:
+    q = m[m.component.map(is_query)].dropna(subset=["batch_duration_ms"])
+    if q.empty:
+        return "Micro-batch duration"
+    med = q.groupby("component").batch_duration_ms.median().sort_values()
+    return f"{med.index[-1]} is the slowest query: median {med.iloc[-1]:,.0f} ms per micro-batch"
+
+
+def dropped_title(m: pd.DataFrame) -> str:
+    if "num_rows_dropped_by_watermark" not in m:
+        return "Rows dropped by the watermark"
+    q = m[m.component.map(is_query)]
+    tot = q.groupby("component").num_rows_dropped_by_watermark.sum()
+    if tot.sum() == 0:
+        return "No row was dropped by the watermark"
+    top = tot.idxmax()
+    inp = q[q.component == top].num_input_rows.sum()
+    share = f" ({tot[top] / inp:.2%} of its input)" if inp else ""
+    return f"{int(tot.sum()):,} late rows dropped by the watermark; {top} dropped the most{share}"
+
+
+def state_title(m: pd.DataFrame) -> str:
+    q = m[m.component.map(is_query)].dropna(subset=["state_rows"]) if "state_rows" in m else m.iloc[0:0]
+    if q.empty:
+        return "State store size"
+    last = q.groupby("component").state_rows.last().sort_values()
+    return f"{last.index[-1]} keeps the most state: {int(last.iloc[-1]):,} rows"
