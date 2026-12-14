@@ -47,3 +47,8 @@
 ## 2026-12-14 · Replay control in the dashboard
 - **Context:** T24 asks for buttons that write `control.replay`. The dashboard must not claim a command worked just because Kafka accepted it.
 - **Decision:** the panel sits on the Pipeline health page (replay stream only) and is enabled only while `replay_producer` reported in the last 60 s. A command counts as sent when Kafka acknowledges it, and as **confirmed** only when a later producer report shows its effect (paused flag, target rate; any later report for a jump). After 25 s without that it says so and suggests `--no-control` as the cause. The producer's metrics rows gain two optional fields, `replay_start` and `replay_end` (first and last event hour of the run), so the jump date picker is limited to the run's range.
+
+## 2026-12-14 · Fixes to member code go to the member's repo, never into the subtree
+- **Context:** Beesan's batch (`analytics/batch/`) could not find `contracts/` once it sat inside the main repo: its finder only looks for a sibling `ps-agroclimate-alerts` clone. A one-line edit inside `analytics/` would have made it work here.
+- **Decision:** the fix (the CONTRACTS §1 finder: `MAWSIM_CONTRACTS_DIR`, then every parent folder, then a sibling clone) goes to Beesan as a patch; she commits it in mawsim-analytics and we `git subtree pull`. Until then `run_all.sh --batch` stops with her error and a pointer to the log. The batch is opt-in (`--batch`) because the full history run is ~210 M station-hours.
+- **Why:** an edit made inside the subtree would conflict with her next commit to the same file and hide her authorship of the working version.

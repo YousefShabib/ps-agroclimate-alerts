@@ -158,7 +158,7 @@ Script, replay window (cold night 17–18 Jan 2022) and a backup plan: [docs/DEM
 | `smoke/` | Environment smoke test |
 | `docs/` | Architecture and contracts |
 | `streaming/` | Spark Structured Streaming jobs (integrated later) |
-| `analytics/` | Beesan's [mawsim-analytics](https://github.com/Beesanjian10/mawsim-analytics) (git subtree): `mawsim_pds` (Bloom filter, Count-Min Sketch + Top-K, HyperLogLog sizing); Spark SQL batch jobs to come |
+| `analytics/` | Beesan's [mawsim-analytics](https://github.com/Beesanjian10/mawsim-analytics) (git subtree): `mawsim_pds` (Bloom filter, Count-Min Sketch + Top-K, HyperLogLog sizing), Spark SQL batch B0–B5 (`analytics/batch/`), analysis notebook B6 (`analytics/notebooks/analysis.ipynb`) |
 
 ### Team folders (git subtree)
 `streaming/` and `analytics/` are copies of the members' own repos, with their full commit history.
@@ -167,6 +167,15 @@ Edit them only in the member repos; pull their new commits into this repo with:
 git subtree pull --prefix analytics https://github.com/Beesanjian10/mawsim-analytics.git main -m "I2: pull mawsim-analytics"
 ```
 `mawsim_pds` is importable with `pip install -e analytics` (or `PYTHONPATH=analytics`).
+
+### Batch analytics (Beesan)
+B0 clean NASA POWER → B1 expand to 969 stations (lapse-rate `t2m_corr`) → B2 daily and seasonal metrics →
+B3 season vs normal (p20 / median / p80) → B4 trends (Mann-Kendall, Theil-Sen) → B5 PDS exact vs approximate.
+Parquet goes to `analytics/data_batch/` (not committed); `season_vs_normal`, `trends` and `pds_metrics` go to MongoDB.
+```bash
+PYTHONPATH=analytics .venv/bin/python -m batch.run_all                 # full history (long: ~210 M station-hours)
+./scripts/run_all.sh --smoke --batch                                     # sample file into mawsim_smoke, ~1 min
+```
 
 ## Team
 Yousef Shabib (lead: data, producers, dashboard, integration) · Ansam Jamal (streaming and storage) · Beesan Jian (probabilistic data structures and Spark SQL)
