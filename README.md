@@ -6,11 +6,27 @@ A streaming big data pipeline that turns NASA weather data into near-real-time a
 
 **Stack:** Kafka · Spark Structured Streaming · Spark SQL · Bloom filter / Count-Min Sketch / HyperLogLog · MongoDB · Streamlit
 
-```
-NASA POWER / Open-Meteo → Python producers → Kafka → Spark Structured Streaming → MongoDB → Dashboard
-                                                       Spark SQL batch (history) ↗
-```
-Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Interfaces: [docs/CONTRACTS.md](docs/CONTRACTS.md)
+![Architecture: sources, producers, Kafka, Spark Structured Streaming, MongoDB, dashboard](docs/architecture.png)
+
+Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Interfaces: [docs/CONTRACTS.md](docs/CONTRACTS.md) ·
+the diagram is drawn by `python scripts/draw_architecture.py` (PNG + SVG in `docs/`).
+
+## Components and owners
+| Component | What it does | Where | Owner |
+|---|---|---|---|
+| Station grid | 969 virtual stations on a 2.5 km grid, 16 governorates, 8 NASA POWER cells | `scripts/build_stations.py`, `data/stations/` | Yousef |
+| History download | NASA POWER hourly 2001 → 2026 to Parquet | `scripts/download_power.py` | Yousef |
+| Producers | replay (rate limit, late/duplicate injection, control), live (15 min), forecast (60 min) | `producers/` | Yousef |
+| Contracts | Kafka message schemas, MongoDB documents, alert thresholds | `contracts/`, `docs/CONTRACTS.md` | Yousef |
+| Q1 clean | parse, Bloom dedup, stations join, lapse-rate correction | `streaming/` | Ansam |
+| Q2 windows | event-time windows with a watermark: frost, heat, heavy rain | `streaming/` | Ansam |
+| Q3 station state | dry spell and sowing window per station | `streaming/` | Ansam |
+| Q4 governorates | HLL distinct stations, Count-Min top-10 | `streaming/` | Ansam |
+| Q5 forecast alerts | same rules on the 48 h forecast | `streaming/` | Ansam |
+| `mawsim_pds` | Bloom filter, Count-Min Sketch + Top-K, HLL sizing | `analytics/mawsim_pds/` | Beesan |
+| Spark SQL batch | station expansion, seasons, season vs normal, trends, PDS evaluation | `analytics/` | Beesan |
+| Dashboard | alerts map and feed, pipeline health, replay control | `dashboard/` | Yousef |
+| Run script, CI | `run_all.sh` (+ `--smoke`), GitHub Actions | `scripts/`, `.github/` | Yousef |
 
 ## Quick start
 Requirements: Docker (with Compose v2), Python 3.11, Java 17.
