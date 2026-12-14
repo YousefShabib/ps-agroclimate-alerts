@@ -123,5 +123,9 @@ def test_metrics_doc_follows_contract_id():
     d = metrics_doc("replay-x", 3, sent=100, sent_interval=40, interval_s=10, rate=2000,
                     event_ts="2022-01-17T18:00:00Z", paused=False, injector=inj)
     assert d["_id"] == "replay_producer|replay-x|3"
+    assert d["replay_start"] is None
+    d2 = metrics_doc("replay-x", 4, sent=100, sent_interval=40, interval_s=10, rate=2000, event_ts=None,
+                     paused=True, injector=inj, replay_range=("2022-01-16T01:00:00Z", "2022-01-20T00:00:00Z"))
+    assert (d2["replay_start"], d2["replay_end"], d2["paused"]) == ("2022-01-16T01:00:00Z", "2022-01-20T00:00:00Z", True)
     assert d["component"] == "replay_producer" and d["input_rows_per_sec"] == 4.0
     assert d["injected"]["duplicate"] == inj.counts["duplicate"]
