@@ -75,3 +75,45 @@ def test_trend_titles():
     assert trend_title(t.iloc[1], "Tubas", "frost_hours").endswith("over 24 seasons, not significant (p = 0.40)")
     none = t.assign(significant=False)
     assert "no governorate has a significant trend" in trends_title(none, NAMES, "heat_hours")
+
+
+# ------------------------------------------------------------------ PDS page
+from data import fmt_bytes, pds_accuracy, pds_title  # noqa: E402
+
+
+def pds_rows():
+    rows = []
+    for p, fpr in ((0.001, 0.0006), (0.01, 0.0092), (0.05, 0.0600)):
+        rows.append(dict(structure="bloom", scale=100, params={"n": 500000, "p": p}, n_items=500000,
+                         fpr_observed=fpr, abs_error=0.0, rel_error=0.0,
+                         mem_bytes_approx=599067 if p == 0.01 else 1, mem_bytes_exact=54277432))
+    for eps, err in ((0.0005, 3.1), (0.001, 6.7)):
+        rows.append(dict(structure="cms", scale=100, params={"eps": eps, "delta": 0.01, "k": 10}, n_items=35356,
+                         fpr_observed=None, abs_error=err, rel_error=1.0, mem_bytes_approx=108760,
+                         mem_bytes_exact=3381461))
+    rows.append(dict(structure="hll", scale=100, params={"rsd": 0.02, "precision_p": 12}, n_items=220164552,
+                     fpr_observed=None, abs_error=0.4, rel_error=0.0057, mem_bytes_approx=49152,
+                     mem_bytes_exact=63040 / 4))
+    return pd.DataFrame(rows)
+
+
+def test_pds_guarantees():
+    df = pds_rows()
+    b = pds_accuracy(df, "bloom", 100)
+    assert list(b.param) == [0.001, 0.01, 0.05] and list(b.guarantee) == [0.001, 0.01, 0.05]
+    assert list(b.within) == [True, True, False]          # 6.0 % > 5 % + 10 % tolerance
+    noisy = pds_rows().assign(fpr_observed=lambda d: d.fpr_observed.where(d.fpr_observed < 0.06, 0.0505))
+    assert pds_accuracy(noisy, "bloom", 100).within.all()     # 5.05 % on a 5 % target is sampling noise
+    c = pds_accuracy(df, "cms", 100)
+    assert c.guarantee.tolist() == pytest.approx([0.0005 * 35356, 0.001 * 35356])   # eps * N
+    assert c.within.all()
+    assert pds_accuracy(df, "hll", 10).empty
+
+
+def test_pds_titles_and_bytes():
+    df = pds_rows()
+    assert pds_title(pds_accuracy(df, "bloom", 100), "bloom") == (
+        "Bloom filter: measured error 1 of 3 above the guarantee; at p = 0.01 it uses 91× less memory than exact")
+    assert pds_title(pds_accuracy(df, "cms", 100), "cms").endswith("at eps = 0.001 it uses 31× less memory than exact")
+    assert "3.1× more memory than exact" in pds_title(pds_accuracy(df, "hll", 100), "hll")
+    assert fmt_bytes(512) == "512 B" and fmt_bytes(599067) == "585.0 KB" and fmt_bytes(54277432) == "51.8 MB"

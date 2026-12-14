@@ -488,3 +488,67 @@ def trend_title(row, name: str, metric: str) -> str:
     verdict = (f"significant (p = {row.mk_p:.3f})" if row.mk_p < SIGNIFICANT_P
                else f"not significant (p = {row.mk_p:.2f})")
     return f"{name}, {label.lower()}: {row.sen_slope_per_decade:+,.1f} {per_dec} over {row.n_seasons} seasons, {verdict}"
+
+
+# ------------------------------------------------------------------ PDS evaluation (T24) ---
+# Written by Beesan's batch B5 -> pds_metrics (docs/CONTRACTS.md §4, parameters in §6). For each structure
+# the page compares what the parameters guarantee with what was measured against the exact baseline.
+PDS = {   # structure -> (title, parameter, default value, observed field, guarantee label, observed label)
+    "bloom": ("Bloom filter: duplicate event_ids", "p", 0.01, "fpr_observed",
+              "target false-positive rate p", "observed false-positive rate"),
+    "cms": ("Count-Min Sketch + Top-K: alert counts", "eps", 0.001, "abs_error",
+            "error bound ε·N", "mean error of the top 10"),
+    "hll": ("HyperLogLog: distinct stations per governorate", "rsd", 0.02, "rel_error",
+            "target relative error (rsd)", "observed relative error"),
+}
+
+
+RATE_TOLERANCE = 0.10          # Bloom / HLL: measured up to 10 % above the target still matches it
+
+
+def read_pds(db) -> pd.DataFrame:
+    cols = {"_id": 0, "structure": 1, "experiment": 1, "scale": 1, "params": 1, "n_items": 1,
+            "approx_value": 1, "exact_value": 1, "abs_error": 1, "rel_error": 1, "fpr_observed": 1,
+            "mem_bytes_approx": 1, "mem_bytes_exact": 1, "time_ms_approx": 1, "time_ms_exact": 1, "run_ts": 1}
+    return pd.DataFrame(list(db.pds_metrics.find({}, cols)))
+
+
+def pds_accuracy(df: pd.DataFrame, structure: str, scale: int) -> pd.DataFrame:
+    """One row per parameter value: param, guarantee, observed, within (observed <= guarantee), memory."""
+    _, key, _, field, _, _ = PDS[structure]
+    d = df[(df.structure == structure) & (df.scale == scale)].copy()
+    if d.empty:
+        return pd.DataFrame(columns=["param", "guarantee", "observed", "within", "mem_bytes_approx",
+                                     "mem_bytes_exact", "n_items"])
+    d["param"] = d.params.map(lambda p: float(p[key]))
+    # CMS guarantees an absolute error <= eps * N (N = stream length); the others are rates
+    d["guarantee"] = d.param * d.n_items if structure == "cms" else d.param
+    d["observed"] = d[field].astype(float)
+    # Bloom p and HLL rsd are expected values, not bounds: allow sampling noise (Bloom is measured on
+    # 10,000 unseen probes). The Count-Min bound eps * N is a hard bound (with probability 1 - delta).
+    slack = 1.0 if structure == "cms" else 1 + RATE_TOLERANCE
+    d["within"] = d.observed <= d.guarantee * slack
+    return d.sort_values("param")[["param", "guarantee", "observed", "within", "mem_bytes_approx",
+                                    "mem_bytes_exact", "n_items"]].reset_index(drop=True)
+
+
+def fmt_bytes(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if abs(n) < 1024 or unit == "GB":
+            return f"{n:,.0f} {unit}" if unit == "B" else f"{n:,.1f} {unit}"
+        n /= 1024
+    return f"{n:,.1f} GB"
+
+
+def pds_title(acc: pd.DataFrame, structure: str) -> str:
+    """Insight title for one structure: is every measured error within its guarantee, and the memory saved."""
+    if acc.empty:
+        return f"{PDS[structure][0]}: no rows at this scale"
+    name, key, default = PDS[structure][:3]
+    row = acc.iloc[(acc.param - default).abs().argmin()]
+    held = "all within" if acc.within.all() else f"{(~acc.within).sum()} of {len(acc)} above"
+    ratio = row.mem_bytes_exact / row.mem_bytes_approx
+    mem = (f"{ratio:,.0f}× less memory than exact" if ratio >= 1.5 else
+           f"{1 / ratio:,.1f}× more memory than exact, which is small here (few distinct values)" if ratio < 1 else
+           "about the same memory as exact")
+    return f"{name.split(':')[0]}: measured error {held} the guarantee; at {key} = {row.param:g} it uses {mem}"
