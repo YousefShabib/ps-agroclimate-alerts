@@ -5,6 +5,7 @@ Reads MongoDB only (docs/CONTRACTS.md §4). Pages:
     Pipeline health  producer and Spark query metrics (pipeline_metrics) (views/health.py)
     Season vs normal cumulative rain against the 2001-2025 normal (season_vs_normal, batch B3) (views/season.py)
     Trends           Theil-Sen + Mann-Kendall per governorate (trends, batch B4) (views/trends.py)
+    PDS              Bloom / Count-Min / HLL: guarantee vs measured, memory (pds_metrics, batch B5) (views/pds.py)
 Auto-refreshes every 5 s.
 
 Run:
@@ -37,6 +38,7 @@ page = st.navigation([
     st.Page("views/health.py", title="Pipeline health", icon=":material/monitor_heart:"),
     st.Page("views/season.py", title="Season vs normal", icon=":material/water_drop:"),
     st.Page("views/trends.py", title="Trends", icon=":material/trending_up:"),
+    st.Page("views/pds.py", title="Probabilistic structures", icon=":material/memory:"),
 ])
 with st.sidebar:
     st.radio("Stream", ["replay", "live"], horizontal=True, key="stream",
