@@ -250,7 +250,8 @@ def control_loop(state: ReplayState, bootstrap: str | None, topic: str, stop: th
 
 # ---------------------------------------------------------------- metrics ------------------
 def metrics_doc(run_id: str, batch_id: int, *, sent: int, sent_interval: int, interval_s: float,
-                rate: float, event_ts: str | None, paused: bool, injector: Injector) -> dict:
+                rate: float, event_ts: str | None, paused: bool, injector: Injector,
+                replay_range: tuple[str, str] | None = None) -> dict:
     """One pipeline_metrics row (docs/CONTRACTS.md §4), _id = component|run_id|batch_id."""
     return {"_id": f"replay_producer|{run_id}|{batch_id}", "component": "replay_producer",
             "run_id": run_id, "batch_id": batch_id, "ts": datetime.now(timezone.utc),
@@ -258,7 +259,10 @@ def metrics_doc(run_id: str, batch_id: int, *, sent: int, sent_interval: int, in
             "input_rows_per_sec": round(sent_interval / interval_s, 1) if interval_s > 0 else 0.0,
             "sent": sent, "target_rate": rate, "event_ts": event_ts, "paused": paused,
             "injected": {"late": injector.counts["late"], "duplicate": injector.counts["duplicate"]},
-            "pending_injected": injector.pending}
+            "pending_injected": injector.pending,
+            # first and last event hour of this run: the dashboard limits "jump" to this range
+            "replay_start": replay_range[0] if replay_range else None,
+            "replay_end": replay_range[1] if replay_range else None}
 
 
 def write_run_summary(run_id: str, args: argparse.Namespace, injector: Injector, sent: int,
@@ -311,6 +315,7 @@ def main() -> None:
         log.warning("no data for cells %s: their stations are skipped", sorted(missing))
     plan = hour_messages(hours, by_cell, schemas.SCHEMA_VERSION)
     hour_list = [h for h, _ in plan]
+    replay_range = (iso(hour_list[0]), iso(hour_list[-1])) if hour_list else None
     total = sum(len(m) for _, m in plan)
     t_start = datetime.now(timezone.utc)
     run_id = "replay-" + t_start.strftime("%Y%m%dT%H%M%SZ")
@@ -359,7 +364,7 @@ def main() -> None:
         if metrics is not None and now - last_metrics >= METRICS_EVERY_S:
             metrics(metrics_doc(run_id, batch_id, sent=sent, sent_interval=sent - sent_at_metrics,
                                 interval_s=now - last_metrics, rate=state.rate, event_ts=event_ts,
-                                paused=state.paused, injector=injector))
+                                paused=state.paused, injector=injector, replay_range=replay_range))
             batch_id += 1
             sent_at_metrics, last_metrics = sent, now
 
