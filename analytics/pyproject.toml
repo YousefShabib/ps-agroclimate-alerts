@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mawsim_pds"
+version = "0.1.0"
+description = "Probabilistic data structures for Palestine Agro-Climate Alerts"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy",
+    "mmh3",
+    "pyyaml",
+]
+
+[tool.setuptools.packages.find]
+include = ["mawsim_pds*"]
