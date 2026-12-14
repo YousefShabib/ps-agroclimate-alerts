@@ -62,3 +62,8 @@
 - **Context:** B5 measures each probabilistic structure at three parameter values; errors span 0.06 %-5 % and memory 6 KB-52 MB.
 - **Decision:** one dot plot per structure, with a hollow circle for what the parameter promises (Bloom p, Count-Min ε·N, HLL rsd) and a filled dot for what was measured, on a log axis. A memory dumbbell (probabilistic vs exact) sits below. Dots, not bars, because a bar on a log axis has no meaningful baseline. Count-Min's ε·N is a hard bound, so it is checked strictly. Bloom p and HLL rsd are expected values, so up to 10 % above counts as sampling noise: Bloom measured 5.05 % at p = 5 % on 10,000 probes. The page states plainly that HLL uses more memory than an exact set here, because there are only 969 distinct stations.
 - **Why:** the question for the report is "do the structures keep their promise, and what does it save", and both answers must be honest, including where the exact method is cheaper.
+
+## 2026-12-14 · Official replay season: winter 2007-08 (proposed)
+- **Context:** the kit asks for the season with the most frost events, checked in batch first. 2021-22 was the working guess.
+- **Decision (proposed, to confirm with the team):** replay 2007-12-01 → 2008-02-29. In the batch, 2007-08 has 5,373 frost station-days (≥ 2 h below 0 °C), 1.4× the next season and 1.9× 2021-22. It also has 2,403 severe-frost station-days, and frost at 714 of 969 stations on 14 Jan 2008. That is about 2.1 M messages, 18 min at 2,000 msg/s. The January 2022 nights stay as the short demo and backup.
+- **Why:** the replay is the showcase of the streaming alerts; the strongest real cold wave in 25 years tests them best.
