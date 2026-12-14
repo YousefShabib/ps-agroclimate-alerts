@@ -355,3 +355,136 @@ def confirm_status(sent: dict | None, state: dict | None, now) -> tuple[str, str
         return "wait", f"Sent **{name}** {waited:.0f} s ago; waiting for the producer's next report (every 10 s)"
     return "fail", (f"No confirmation for **{name}** after {waited:.0f} s. Is the producer running without "
                     "`--no-control`, and listening to `control.replay`?")
+
+
+# ------------------------------------------------------------------ season vs normal, trends (T24)
+# Written by Beesan's batch: B3 -> season_vs_normal, B4 -> trends (docs/CONTRACTS.md §4).
+SEASON_START_MONTH = 9          # contracts/thresholds.yaml season.start_month: day_of_season 1 = 1 Sep
+SIGNIFICANT_P = 0.05            # Mann-Kendall two-sided p below this = significant trend
+TREND_METRICS = {               # metric -> (label, unit, unit per decade)
+    "season_rain_mm": ("Season rainfall", "mm", "mm per decade"),
+    "frost_hours": ("Frost hours", "h", "h per decade"),
+    "heat_hours": ("Heat hours", "h", "h per decade"),
+    "longest_dry_spell": ("Longest dry spell (Oct-Apr)", "days", "days per decade"),
+    "sowing_open_doy": ("Sowing window opens", "day of season", "days per decade"),
+}
+
+
+def season_start(season: str) -> pd.Timestamp:
+    """'2021-22' -> 2021-09-01 (day_of_season 1)."""
+    return pd.Timestamp(year=int(season[:4]), month=SEASON_START_MONTH, day=1)
+
+
+def doy_to_date(season: str, doy):
+    """day_of_season (int or Series) -> date; day 1 = 1 Sep of the season's first year."""
+    return season_start(season) + pd.to_timedelta(doy - 1, unit="D")
+
+
+def read_seasons(db) -> list[str]:
+    """Seasons with governorate curves that start on 1 Sep, newest first. The first season of the data
+    (2000-01) starts in January, so its cumulative curve would wrongly look far below normal."""
+    rows = db.season_vs_normal.aggregate([
+        {"$match": {"scope": "gov"}},
+        {"$group": {"_id": "$season", "first_day": {"$min": "$day_of_season"}}},
+    ])
+    return sorted((r["_id"] for r in rows if r["first_day"] == 1), reverse=True)
+
+
+def read_season_curves(db, season: str) -> pd.DataFrame:
+    """Every governorate's cumulative-rain curve for one season, with its normal band."""
+    cols = {"_id": 0, "scope_id": 1, "day_of_season": 1, "cum_rain_mm": 1, "p20": 1, "median": 1, "p80": 1,
+            "below_p20": 1}
+    df = pd.DataFrame(list(db.season_vs_normal.find({"scope": "gov", "season": season}, cols)))
+    if df.empty:
+        return df
+    df = df.rename(columns={"scope_id": "gov_code"})
+    return df.sort_values(["gov_code", "day_of_season"]).reset_index(drop=True)
+
+
+def season_snapshot(curves: pd.DataFrame, doy: int) -> pd.DataFrame:
+    """One row per governorate at day `doy` (or its last day before it), with rain as % of the median.
+    pct_of_median is NaN where the normal median is 0 (early September: no rain is normal)."""
+    if curves.empty:
+        return curves
+    upto = curves[curves.day_of_season <= doy]
+    snap = upto.sort_values("day_of_season").groupby("gov_code", as_index=False).last()
+    med = snap["median"].where(snap["median"] > 0)
+    snap["pct_of_median"] = 100 * snap["cum_rain_mm"] / med
+    snap["below_p20"] = snap["cum_rain_mm"] < snap["p20"]
+    return snap.sort_values("pct_of_median", na_position="first").reset_index(drop=True)
+
+
+def season_title(snap: pd.DataFrame, names: dict, season: str, doy: int) -> str:
+    """Insight title for the governorate bar chart."""
+    day = doy_to_date(season, doy)
+    s = snap.dropna(subset=["pct_of_median"])
+    if s.empty:
+        return f"{season}: not enough rain yet by {day:%d %b} to compare with normal"
+    dry = snap[snap.below_p20]
+    driest = s.iloc[0]
+    if len(dry):
+        return (f"{season}, by {day:%d %b}: {len(dry)} of {len(snap)} governorates are below the dry 20th "
+                f"percentile; driest is {names.get(driest.gov_code, driest.gov_code)} at "
+                f"{driest.pct_of_median:.0f}% of normal")
+    return (f"{season}, by {day:%d %b}: every governorate is within or above its normal range; lowest is "
+            f"{names.get(driest.gov_code, driest.gov_code)} at {driest.pct_of_median:.0f}% of normal")
+
+
+def curve_title(curve: pd.DataFrame, name: str, season: str, doy: int) -> str:
+    """Insight title for one governorate's cumulative curve."""
+    row = season_snapshot(curve, doy)
+    if row.empty:
+        return f"{name}: no data for {season}"
+    r = row.iloc[0]
+    day = doy_to_date(season, int(r.day_of_season))
+    if pd.isna(r.pct_of_median):
+        return f"{name} {season}: {r.cum_rain_mm:,.0f} mm by {day:%d %b}; the normal is still 0 mm"
+    where = ("below the dry 20th percentile" if r.cum_rain_mm < r.p20 else
+             "above the wet 80th percentile" if r.cum_rain_mm > r.p80 else "inside the normal range")
+    return (f"{name} {season}: {r.cum_rain_mm:,.0f} mm by {day:%d %b}, {r.pct_of_median:.0f}% of the median, "
+            f"{where}")
+
+
+def read_trends(db, metric: str, scope: str = "gov") -> pd.DataFrame:
+    cols = {"_id": 0, "scope_id": 1, "n_seasons": 1, "mk_s": 1, "mk_z": 1, "mk_p": 1,
+            "sen_slope_per_decade": 1, "series": 1}
+    df = pd.DataFrame(list(db.trends.find({"scope": scope, "metric": metric}, cols)))
+    if df.empty:
+        return df
+    df["significant"] = df["mk_p"] < SIGNIFICANT_P
+    return df.sort_values("sen_slope_per_decade").reset_index(drop=True)
+
+
+def trend_series(series: list[dict]) -> pd.DataFrame:
+    """[{season, value}] -> season, year (season start), value; sorted by season."""
+    df = pd.DataFrame(series or [], columns=["season", "value"])
+    df["year"] = df["season"].str[:4].astype(int)
+    return df.sort_values("year").reset_index(drop=True)
+
+
+def sen_line(s: pd.DataFrame, slope_per_decade: float) -> pd.Series:
+    """Theil-Sen line through the series: slope from B4, intercept = median(y - slope * x)."""
+    if s.empty:
+        return pd.Series(dtype=float)
+    b = slope_per_decade / 10.0
+    a = (s["value"] - b * s["year"]).median()
+    return a + b * s["year"]
+
+
+def trends_title(t: pd.DataFrame, names: dict, metric: str) -> str:
+    label, _, per_dec = TREND_METRICS[metric]
+    sig = t[t.significant]
+    if sig.empty:
+        return f"{label}: no governorate has a significant trend (Mann-Kendall p < {SIGNIFICANT_P})"
+    up, down = (sig.sen_slope_per_decade > 0).sum(), (sig.sen_slope_per_decade < 0).sum()
+    top = sig.iloc[sig.sen_slope_per_decade.abs().argmax()]
+    parts = [f"{n} {w}" for n, w in ((up, "rising"), (down, "falling")) if n]
+    return (f"{label}: significant trend in {len(sig)} of {len(t)} governorates ({', '.join(parts)}); "
+            f"strongest {names.get(top.scope_id, top.scope_id)} {top.sen_slope_per_decade:+,.1f} {per_dec}")
+
+
+def trend_title(row, name: str, metric: str) -> str:
+    label, _, per_dec = TREND_METRICS[metric]
+    verdict = (f"significant (p = {row.mk_p:.3f})" if row.mk_p < SIGNIFICANT_P
+               else f"not significant (p = {row.mk_p:.2f})")
+    return f"{name}, {label.lower()}: {row.sen_slope_per_decade:+,.1f} {per_dec} over {row.n_seasons} seasons, {verdict}"
