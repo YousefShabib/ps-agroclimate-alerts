@@ -4,6 +4,7 @@ The dashboard only READS MongoDB (collections and fields from docs/CONTRACTS.md 
 """
 from __future__ import annotations
 
+import json
 import os
 
 import pandas as pd
@@ -174,7 +175,7 @@ def read_metrics(db, stream: str, since=None, limit: int = 20000) -> pd.DataFram
     cols = {"_id": 0, "component": 1, "run_id": 1, "batch_id": 1, "ts": 1, "num_input_rows": 1,
             "input_rows_per_sec": 1, "processed_rows_per_sec": 1, "batch_duration_ms": 1,
             "num_rows_dropped_by_watermark": 1, "state_rows": 1, "watermark": 1, "kafka_lag": 1,
-            "target_rate": 1, "event_ts": 1, "paused": 1, "sent": 1}
+            "target_rate": 1, "event_ts": 1, "paused": 1, "sent": 1, "replay_start": 1, "replay_end": 1}
     docs = list(db.pipeline_metrics.find(_metrics_match(stream, since), cols).sort("ts", -1).limit(limit))
     df = pd.DataFrame(docs)
     if df.empty:
@@ -280,3 +281,77 @@ def state_title(m: pd.DataFrame) -> str:
         return "State store size"
     last = q.groupby("component").state_rows.last().sort_values()
     return f"{last.index[-1]} keeps the most state: {int(last.iloc[-1]):,} rows"
+
+
+# ------------------------------------------------------------------ replay control (T24) ---
+CONTROL_TOPIC = "control.replay"
+RATE_LIMITS = (50, 50_000)          # msg/s the panel accepts
+CONFIRM_WAIT_S = 25                 # the producer reports every 10 s; allow two reports + slack
+
+
+def _iso_z(t) -> str:
+    ts = pd.Timestamp(t)
+    ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
+    return ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def control_command(command: str, *, now, rate: int | None = None, to_ts=None) -> dict:
+    """A control.replay message (CONTROL_SCHEMA: command, rate, to_ts, issued_ts)."""
+    if command not in ("set_rate", "pause", "resume", "jump"):
+        raise ValueError(f"unknown command {command!r}")
+    if command == "set_rate" and not (rate and RATE_LIMITS[0] <= int(rate) <= RATE_LIMITS[1]):
+        raise ValueError(f"rate must be between {RATE_LIMITS[0]} and {RATE_LIMITS[1]} msg/s")
+    if command == "jump" and to_ts is None:
+        raise ValueError("jump needs to_ts")
+    return {"command": command, "rate": int(rate) if command == "set_rate" else None,
+            "to_ts": _iso_z(to_ts) if command == "jump" else None, "issued_ts": _iso_z(now)}
+
+
+def send_control(cmd: dict, bootstrap: str | None = None, timeout_s: float = 5) -> None:
+    """Write one command to control.replay and wait for Kafka to acknowledge it."""
+    from confluent_kafka import Producer
+    errors: list = []
+    p = Producer({"bootstrap.servers": bootstrap or os.getenv("KAFKA_BOOTSTRAP", "localhost:9092"),
+                  "message.timeout.ms": int(timeout_s * 1000)})
+    p.produce(CONTROL_TOPIC, json.dumps(cmd).encode(), on_delivery=lambda err, _m: errors.append(err))
+    p.flush(timeout_s)
+    if not errors:
+        raise RuntimeError("Kafka did not acknowledge the command (is Kafka running on localhost:9092?)")
+    if errors[0] is not None:
+        raise RuntimeError(f"Kafka rejected the command: {errors[0]}")
+
+
+def producer_state(m: pd.DataFrame, now) -> dict | None:
+    """Latest replay_producer report: run, paused, rate, event time, replay range, running or not."""
+    p = m[m.component == "replay_producer"] if not m.empty else m
+    if p.empty:
+        return None
+    last = p.iloc[-1]
+    age = (pd.Timestamp(now) - last.ts).total_seconds()
+
+    def val(k):
+        v = last.get(k)
+        return None if v is None or (isinstance(v, float) and pd.isna(v)) else v
+    return {"run_id": val("run_id"), "ts": last.ts, "age_s": age,
+            "running": age <= STALE_AFTER_S["replay_producer"], "paused": _truthy(val("paused")),
+            "rate": val("target_rate"), "event_ts": val("event_ts"),
+            "replay_start": val("replay_start"), "replay_end": val("replay_end")}
+
+
+def confirm_status(sent: dict | None, state: dict | None, now) -> tuple[str, str] | None:
+    """Did the producer apply the last command? -> (level, text); level in ok / wait / fail.
+    sent = {"cmd": control_command(...), "at": datetime}. Confirmation = a report after the command
+    that shows its effect; for a jump (forward or backward) any later report counts."""
+    if not sent:
+        return None
+    cmd, at = sent["cmd"], pd.Timestamp(sent["at"])
+    name = cmd["command"]
+    if state and state["ts"] > at:
+        if ((name == "pause" and state["paused"]) or (name == "resume" and not state["paused"])
+                or (name == "set_rate" and state["rate"] == cmd["rate"]) or name == "jump"):
+            return "ok", f"Producer confirmed **{name}** at {state['ts']:%H:%M:%S} UTC"
+    waited = (pd.Timestamp(now) - at).total_seconds()
+    if waited <= CONFIRM_WAIT_S:
+        return "wait", f"Sent **{name}** {waited:.0f} s ago; waiting for the producer's next report (every 10 s)"
+    return "fail", (f"No confirmation for **{name}** after {waited:.0f} s. Is the producer running without "
+                    "`--no-control`, and listening to `control.replay`?")

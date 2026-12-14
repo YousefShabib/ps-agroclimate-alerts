@@ -13,8 +13,9 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from data import (
-    break_gaps, component_color, component_status, dropped_title, duration_title, is_query,
-    read_metrics, rows_per_sec, state_title, throughput_title,
+    RATE_LIMITS, break_gaps, component_color, component_status, confirm_status, control_command,
+    dropped_title, duration_title, is_query, producer_state, read_metrics, rows_per_sec, send_control,
+    state_title, throughput_title,
 )
 from shared import auto_refresh, db_name, get_db, stream
 
@@ -182,4 +183,75 @@ def health(stream_name: str, minutes: int | None) -> None:
                                                                           format="DD MMM HH:mm:ss")})
 
 
+# ------------------------------------------------------------------ replay control ---------
+def send(cmd_name: str, **kw) -> None:
+    now = datetime.now(timezone.utc)
+    try:
+        cmd = control_command(cmd_name, now=now, **kw)
+        send_control(cmd)
+    except (ValueError, RuntimeError) as e:
+        st.session_state["control_error"] = str(e)
+        return
+    st.session_state.pop("control_error", None)
+    st.session_state["control_sent"] = {"cmd": cmd, "at": now}
+
+
+@st.fragment(run_every=auto_refresh())
+def control_panel() -> None:
+    now = datetime.now(timezone.utc)
+    p = producer_state(read_metrics(db, "replay", now - timedelta(hours=6)), now)
+    with st.container(border=True):
+        st.markdown("**Replay control** · commands go to the Kafka topic `control.replay`; "
+                    "the replay producer applies them within a second")
+        if p is None or not p["running"]:
+            st.info("No replay producer is running (no report in the last 60 s). Start one, for example "
+                    "`python producers/replay_producer.py --start 2022-01-16 --end 2022-01-19 --rate 2000`.")
+            return
+        state = "Paused" if p["paused"] else "Running"
+        icon = STATUS["paused" if p["paused"] else "running"]
+        ev = pd.Timestamp(p["event_ts"]).strftime("%d %b %Y %H:%M") if p["event_ts"] else "—"
+        rate = f"{p['rate']:,.0f} msg/s" if p["rate"] else "—"
+        st.markdown(f"<span style='color:{icon[0]}'>{icon[1]}</span> **{state}** · target {rate} · "
+                    f"event time {ev} UTC · run `{p['run_id']}`", unsafe_allow_html=True)
+
+        c1, c2, c3 = st.columns([1.2, 2, 3], vertical_alignment="bottom")
+        with c1:
+            if p["paused"]:
+                st.button("Resume", icon=":material/play_arrow:", on_click=send, args=("resume",),
+                          use_container_width=True, type="primary")
+            else:
+                st.button("Pause", icon=":material/pause:", on_click=send, args=("pause",),
+                          use_container_width=True)
+        with c2:
+            a, b = st.columns([3, 2], vertical_alignment="bottom")
+            a.number_input("Rate (msg/s)", min_value=RATE_LIMITS[0], max_value=RATE_LIMITS[1],
+                                      value=int(p["rate"] or 2000), step=500, key="ctl_rate")
+            b.button("Set rate", on_click=lambda: send("set_rate", rate=st.session_state["ctl_rate"]),
+                     use_container_width=True)
+        with c3:
+            lo = pd.Timestamp(p["replay_start"]) if p["replay_start"] else None
+            hi = pd.Timestamp(p["replay_end"]) if p["replay_end"] else None
+            cur = pd.Timestamp(p["event_ts"]) if p["event_ts"] else (lo or pd.Timestamp("2022-01-16", tz="UTC"))
+            a, b, c = st.columns([2, 1.3, 1.4], vertical_alignment="bottom")
+            a.date_input("Jump to day (UTC)", value=cur.date(), key="ctl_day",
+                               min_value=lo.date() if lo is not None else None,
+                               max_value=hi.date() if hi is not None else None)
+            b.selectbox("Hour", list(range(24)), index=cur.hour, key="ctl_hour",
+                               format_func=lambda h: f"{h:02d}:00")
+            c.button("Jump", icon=":material/fast_forward:", use_container_width=True,
+                     on_click=lambda: send("jump", to_ts=pd.Timestamp(st.session_state["ctl_day"]).tz_localize("UTC")
+                                           + pd.Timedelta(hours=st.session_state["ctl_hour"])))
+        if lo is not None and hi is not None:
+            st.caption(f"This run replays {lo:%d %b %Y %H:%M} → {hi:%d %b %Y %H:%M} UTC. "
+                       "Jumping back replays hours again; MongoDB upserts keep the results the same.")
+        if err := st.session_state.get("control_error"):
+            st.error(err, icon=":material/error:")
+        res = confirm_status(st.session_state.get("control_sent"), p, now)
+        if res:
+            level, text = res
+            {"ok": st.success, "wait": st.info, "fail": st.warning}[level](text)
+
+
+if s == "replay":
+    control_panel()
 health(s, WINDOWS[window])

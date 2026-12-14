@@ -86,3 +86,37 @@ def test_simulated_metrics_follow_contract_ids():
     assert all(d["_id"] == f"{d['component']}|{d['run_id']}|{d['batch_id']}" for d in docs)
     assert all(d["run_id"].startswith("dev-") for d in docs)
     assert {d["component"] for d in docs} == {"replay_producer", "Q1-replay", "Q2-replay", "Q3-replay", "Q4-replay"}
+
+
+# ---------------------------------------------------------------- replay control
+from data import confirm_status, control_command, producer_state  # noqa: E402
+import pytest  # noqa: E402
+
+
+def test_control_command_matches_contract():
+    assert control_command("pause", now=NOW) == {"command": "pause", "rate": None, "to_ts": None,
+                                                 "issued_ts": "2026-12-14T12:00:00Z"}
+    assert control_command("set_rate", now=NOW, rate=5000)["rate"] == 5000
+    j = control_command("jump", now=NOW, to_ts=pd.Timestamp("2022-01-17 18:00"))   # naive = UTC
+    assert j["to_ts"] == "2022-01-17T18:00:00Z" and j["rate"] is None
+    for bad in [dict(command="set_rate", rate=0), dict(command="set_rate", rate=10**6),
+                dict(command="jump"), dict(command="stop")]:
+        with pytest.raises(ValueError):
+            control_command(bad.pop("command"), now=NOW, **bad)
+
+
+def test_producer_state_and_confirmation():
+    m = frame([{"component": "replay_producer", "ts": NOW - timedelta(seconds=5), "paused": True,
+                "target_rate": 2000.0, "event_ts": "2022-01-17T18:00:00Z", "run_id": "r1",
+                "replay_start": "2022-01-16T01:00:00Z", "replay_end": "2022-01-20T00:00:00Z"}])
+    p = producer_state(m, NOW)
+    assert p["running"] and p["paused"] and p["rate"] == 2000 and p["replay_end"] == "2022-01-20T00:00:00Z"
+    assert producer_state(m, NOW + timedelta(minutes=5))["running"] is False
+    assert producer_state(m.iloc[0:0], NOW) is None
+
+    pause = {"cmd": control_command("pause", now=NOW - timedelta(seconds=8)), "at": NOW - timedelta(seconds=8)}
+    assert confirm_status(pause, p, NOW)[0] == "ok"               # report after the command shows paused
+    rate = {"cmd": control_command("set_rate", now=NOW, rate=5000), "at": NOW - timedelta(seconds=8)}
+    assert confirm_status(rate, p, NOW)[0] == "wait"              # report still says 2000
+    assert confirm_status(rate, p, NOW + timedelta(seconds=30))[0] == "fail"
+    assert confirm_status(None, p, NOW) is None
