@@ -114,7 +114,11 @@ Open http://localhost:8501. It refreshes every 5 s. The stream (replay / live) i
 |---|---|---|
 | Alerts | headline numbers, station map coloured by latest alert, latest 50 alerts, frost windows of one station | `alerts`, `window_aggregates`, `stations` |
 | Pipeline health | replay control panel (pause / resume, rate, jump; confirmed from the producer's next report), status of every producer and Spark query (running / paused / no recent report), producer rate vs Q1 read rate, micro-batch duration, late rows dropped by the watermark, state size; table view of every row | `pipeline_metrics` |
+| Season vs normal | rain so far as % of the normal median per governorate on any day of a season (dry = below the 20th percentile), and one governorate's cumulative curve inside its 20th-80th percentile band | `season_vs_normal` (batch B3) |
+| Trends | Theil-Sen slope per decade for each governorate (significant if Mann-Kendall p < 0.05) for rainfall, frost hours, heat hours, longest dry spell, sowing-window opening; one governorate's seasons with its trend line | `trends` (batch B4) |
+| Probabilistic structures | Bloom filter, Count-Min Sketch + Top-K and HyperLogLog at three parameter values and three data scales: measured error against the guarantee (p, ε·N, rsd), and memory against the exact structure | `pds_metrics` (batch B5) |
 
+Season vs normal, Trends and Probabilistic structures need Beesan's batch first (`PYTHONPATH=analytics python -m batch.run_all`, see *Batch analytics*).
 `seed_dev_data.py --metrics-only` refreshes 30 minutes of simulated `pipeline_metrics` (labelled as simulated on the page).
 
 ### Full NASA POWER history (2001 → latest)
