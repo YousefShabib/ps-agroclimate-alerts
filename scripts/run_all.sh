@@ -7,6 +7,8 @@
 #   ./scripts/run_all.sh                  # full run; Ctrl+C stops every process it started
 #   ./scripts/run_all.sh --smoke          # ~2 min replay of 17-18 Jan 2022, then checks MongoDB counts
 #   ./scripts/run_all.sh --start 2021-12-01 --end 2021-12-31 --rate 5000 --no-dashboard
+#   ./scripts/run_all.sh --batch          # also run Beesan's Spark SQL batch B0-B5 first
+#                                         # (with --smoke: on the sample file, into mawsim_smoke)
 #
 # The Spark jobs come from streaming/ (Ansam's repo, pulled in with git subtree). Until that folder
 # exists, --smoke uses smoke/smoke_stream.py instead (same Kafka -> window -> MongoDB path), and a
@@ -20,16 +22,18 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 SMOKE=0
+BATCH=0
 DASHBOARD=1
 START=""
 END=""
 RATE=""
 
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --smoke) SMOKE=1 ;;
+    --batch) BATCH=1 ;;
     --no-dashboard) DASHBOARD=0 ;;
     --start) START="$2"; shift ;;
     --end) END="$2"; shift ;;
@@ -112,6 +116,29 @@ step "Kafka topics"
 tr '\n' ' ' < "$LOG_DIR/topics.log"; echo
 step "Stations -> MongoDB"
 "$PY" scripts/load_stations.py
+
+# ------------------------------------------------------------------ batch (Beesan) ---------
+if [ "$BATCH" = 1 ]; then
+  if [ ! -d analytics/batch ]; then
+    echo "analytics/batch not found; skipping the batch" >&2
+  else
+    BATCH_ARGS=()
+    BATCH_DB="${MONGO_DB:-mawsim}"
+    if [ "$SMOKE" = 1 ]; then
+      BATCH_ARGS=(--input "$ROOT/data/sample/power_hourly_sample.parquet")
+      BATCH_DB=mawsim_smoke
+    fi
+    step "Spark SQL batch B0-B5 -> $BATCH_DB (log $LOG_DIR/batch.log)"
+    # ${arr[@]+...}: an empty array is an error under set -u in bash 3.2
+    if ! MONGO_DB="$BATCH_DB" PYTHONPATH="$ROOT/analytics${PYTHONPATH:+:$PYTHONPATH}" \
+        "$PY" -m batch.run_all ${BATCH_ARGS[@]+"${BATCH_ARGS[@]}"} > "$LOG_DIR/batch.log" 2>&1; then
+      tail -20 "$LOG_DIR/batch.log" >&2
+      echo "batch failed; see $LOG_DIR/batch.log" >&2
+      exit 1
+    fi
+    grep -E '^\[B[0-9]\]|^\[Mongo\]' "$LOG_DIR/batch.log" || true
+  fi
+fi
 
 # ------------------------------------------------------------------ Spark jobs -------------
 start_bg() {  # name, command...
