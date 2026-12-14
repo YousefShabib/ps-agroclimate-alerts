@@ -35,3 +35,7 @@
 ## 2026-12-08 · `run_all.sh` works before and after the team folders are integrated
 - **Context:** T25 needs one script that starts everything, but `streaming/` (Q1–Q4) is not pulled in yet, and a smoke check must not pass on leftovers from older runs.
 - **Decision:** `run_all.sh` starts the Spark jobs only if `streaming/mawsim_streaming/jobs/` exists; otherwise `--smoke` uses `smoke/smoke_stream.py`. `scripts/smoke_check.py` counts only documents whose event time falls in the replayed days (`readings_hourly.ts`, `window_start`), and checks the producer sent every message (`runs/<run_id>.json`). Alerts are a warning, not a failure, because a short replay may legitimately have none. CI runs `streaming/tests` and `analytics/tests` only when those folders exist, so it is green now and covers them after the subtree pull.
+
+## 2026-12-14 · Member repos are integrated with `git subtree` without `--squash`
+- **Context:** the course requires separate repos per member, and each member's commits must count for them.
+- **Decision:** `git subtree add/pull --prefix analytics|streaming <repo> main` without `--squash`, so the members' commits keep their own author in the main repo history. Nobody edits `analytics/` or `streaming/` here; fixes go to the member repo and come back with `subtree pull`. CI installs each folder from its `requirements.txt` or `pyproject.toml` and runs its `tests/`. `mmh3` is added to the main `requirements.txt` because Q1 (Bloom dedup) imports `mawsim_pds`.
