@@ -39,3 +39,7 @@
 ## 2026-12-14 · Member repos are integrated with `git subtree` without `--squash`
 - **Context:** the course requires separate repos per member, and each member's commits must count for them.
 - **Decision:** `git subtree add/pull --prefix analytics|streaming <repo> main` without `--squash`, so the members' commits keep their own author in the main repo history. Nobody edits `analytics/` or `streaming/` here; fixes go to the member repo and come back with `subtree pull`. CI installs each folder from its `requirements.txt` or `pyproject.toml` and runs its `tests/`. `mmh3` is added to the main `requirements.txt` because Q1 (Bloom dedup) imports `mawsim_pds`.
+
+## 2026-12-14 · Pipeline health compares arrival rates, smooths noisy lines, follows the theme
+- **Context:** Spark's `processedRowsPerSecond` is rows / batch duration, so it can be far above the arrival rate and says nothing about keeping up. Five per-batch series drawn raw are unreadable. The dashboard opens in dark mode when the OS is dark.
+- **Decision:** "Q1 keeps up" compares Q1's `inputRowsPerSecond` with the producer's sent rate (within 10 %). Rate and duration lines show the rolling median of the last 6 reports, said under each chart; the table view keeps every raw row. Each component keeps one colour by role (producer, Q1…Q5) in both streams. Charts use the light or dark step of the same 7 categorical slots (validated: all checks pass in both modes) and the reserved status colours always come with an icon and a label.

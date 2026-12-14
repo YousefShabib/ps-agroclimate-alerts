@@ -92,7 +92,14 @@ streamlit run dashboard/app.py                     # reads MongoDB `mawsim` (pip
 python dashboard/seed_dev_data.py                  # -> mawsim_dev (never touches mawsim)
 MONGO_DB=mawsim_dev streamlit run dashboard/app.py
 ```
-Open http://localhost:8501. Filters: stream (replay / live), governorates, station. It refreshes every 5 s.
+Open http://localhost:8501. It refreshes every 5 s. The stream (replay / live) is chosen in the sidebar.
+
+| Page | Shows | MongoDB |
+|---|---|---|
+| Alerts | headline numbers, station map coloured by latest alert, latest 50 alerts, frost windows of one station | `alerts`, `window_aggregates`, `stations` |
+| Pipeline health | status of every producer and Spark query (running / paused / no recent report), producer rate vs Q1 read rate, micro-batch duration, late rows dropped by the watermark, state size; table view of every row | `pipeline_metrics` |
+
+`seed_dev_data.py --metrics-only` refreshes 30 minutes of simulated `pipeline_metrics` (labelled as simulated on the page).
 
 ### Full NASA POWER history (2001 → latest)
 Not in git. Two ways to get `data/power/hourly/`:
