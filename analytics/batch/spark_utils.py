@@ -6,16 +6,20 @@ from pyspark.sql import SparkSession
 
 
 def find_contracts_dir() -> Path:
-    """Locate ps-agroclimate-alerts/contracts relative to this repo."""
-    analytics_repo = Path(__file__).resolve().parent.parent
-    candidates = [
-        analytics_repo.parent / "ps-agroclimate-alerts" / "contracts",
-        analytics_repo / "contracts",
-    ]
+    """Locate contracts/ (CONTRACTS.md section 1): MAWSIM_CONTRACTS_DIR - folders
+    (integrated as analytics/ in the main repo) - clone of ps-agroclimate-alerts."""
+    here = Path(__file__).resolve()
+    candidates = []
+    if os.getenv("MAWSIM_CONTRACTS_DIR"):
+        candidates.append(Path(os.environ["MAWSIM_CONTRACTS_DIR"]))
+    for parent in here.parents:
+        candidates += [parent / "contracts", parent / "ps-agroclimate-alerts" / "contracts"]
     for path in candidates:
-        if path.is_dir():
+        if (path / "schemas.py").exists():
             return path
-    raise FileNotFoundError(f"Could not find contracts/ in {[str(c) for c in candidates]}")
+    raise FileNotFoundError(
+        "contracts/ not found: clone ps-agroclimate-alerts next to this repo or set MAWSIM_CONTRACTS_DIR"
+    )
 
 
 def get_repo_paths() -> dict:
@@ -90,7 +94,7 @@ def upsert_to_mongo(collection_name: str, docs: list[dict], skip_mongo: bool = F
         ops = [ReplaceOne({"_id": d["_id"]}, d, upsert=True) for d in docs]
         res = col.bulk_write(ops, ordered=False)
         client.close()
-        total = res.upserted_count + res.modified_count + res.matched_count
+        total = res.upserted_count + res.matched_count
         print(f"[Mongo] Upserted {total:,} docs into {mongo_db}.{collection_name}")
         return total
     except Exception as exc:

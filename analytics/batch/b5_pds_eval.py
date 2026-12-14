@@ -84,7 +84,6 @@ def eval_cms_topk(alert_keys: list[str], scale: int, eps_values: list[float], de
     mem_bytes_exact = sys.getsizeof(exact_counts) + sum(sys.getsizeof(key) + 28 for key in exact_counts)
 
     exact_top1_val = float(exact_top[0][1]) if exact_top else 0.0
-    exact_top_keys = {key for key, _ in exact_top}
 
     results = []
     for eps in eps_values:
