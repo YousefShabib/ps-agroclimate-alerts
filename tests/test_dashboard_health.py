@@ -1,4 +1,5 @@
 """Pipeline health page shaping (T24): no MongoDB, no Streamlit."""
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -8,7 +9,8 @@ from conftest import ROOT
 
 sys.path.insert(0, str(ROOT / "dashboard"))
 from data import (  # noqa: E402
-    METRIC_NUMBERS, _metrics_match, break_gaps, component_color, component_role, component_status,
+    METRIC_NUMBERS, _metrics_match, break_gaps, component_color, component_dashes, component_role,
+    component_status,
     dropped_title, duration_title, state_title, throughput_title,
 )
 from seed_dev_data import metrics_docs  # noqa: E402
@@ -34,11 +36,22 @@ def test_colour_follows_role_not_rank():
 def test_stream_filter():
     q = _metrics_match("replay")
     assert q["$or"][0] == {"component": {"$in": ["replay_producer"]}}
-    assert q["$or"][1]["component"]["$regex"] == r"^Q\d+-replay$"
+    rx = q["$or"][1]["component"]["$regex"]
+    names = ["Q1-replay", "Q2-frost12h-replay", "Q4-hll-replay", "Q1-replay-counters", "Q2-live", "Q5-forecast"]
+    assert [n for n in names if re.match(rx, n)] == ["Q1-replay", "Q2-frost12h-replay", "Q4-hll-replay"]
     assert "ts" not in q
     live = _metrics_match("live", since=NOW)
     assert live["$or"][0]["component"]["$in"] == ["live_producer", "forecast_producer"]
     assert live["ts"] == {"$gte": NOW}
+    lrx = live["$or"][1]["component"]["$regex"]
+    assert [n for n in names if re.match(lrx, n)] == ["Q2-live", "Q5-forecast"]
+
+
+def test_dashes_per_job():
+    d = component_dashes(["replay_producer", "Q1-replay", "Q2-frost12h-replay", "Q2-heat1d-replay",
+                          "Q2-rain24h-replay", "Q4-hll-replay", "Q4-cms-replay"])
+    assert d["Q1-replay"] == d["Q2-frost12h-replay"] == d["Q4-hll-replay"] == "solid"
+    assert (d["Q2-heat1d-replay"], d["Q2-rain24h-replay"], d["Q4-cms-replay"]) == ("dash", "dot", "dash")
 
 
 def test_status_running_paused_idle():
