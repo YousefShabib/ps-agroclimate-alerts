@@ -29,10 +29,14 @@ the diagram is drawn by `python scripts/draw_architecture.py` (PNG + SVG in `doc
 | Run script, CI | `run_all.sh` (+ `--smoke`), GitHub Actions | `scripts/`, `.github/` | Yousef |
 
 ## Quick start
-Requirements: Docker (with Compose v2), Python 3.11, Java 17.
+Requirements: Docker (with Compose v2), Python 3.11 (not 3.12+: PySpark 3.5 and the pinned pandas/numpy), Java 17.
 
 ```bash
-python3.11 -m venv .venv && source .venv/bin/activate
+# a Python 3.11 environment in .venv/ (run_all.sh uses .venv/bin/python); pick ONE of:
+conda create -y -p .venv python=3.11      # Anaconda / Miniconda
+uv venv --python 3.11 .venv               # uv (downloads Python 3.11 if needed)
+python3.11 -m venv .venv                  # if python3.11 is installed
+source .venv/bin/activate                 # with conda: conda activate ./.venv
 pip install -r requirements.txt
 
 ./scripts/run_all.sh --smoke         # ~4 min: whole pipeline on a 2-day replay, then checks MongoDB counts
