@@ -1,17 +1,21 @@
-"""T36: key results for the report and slides, from Beesan's batch output (B1-B5).
+"""T36: key results for the report and slides, from Beesan's batch output (B1-B5) and the official replay.
 
 Reads the batch Parquet (analytics/data_batch/) and MongoDB (season_vs_normal, trends, pds_metrics), then
 writes docs/RESULTS.md (every number in it comes from this script) and four figures in docs/results/.
+Section 6 (official replay through Kafka and Q1-Q4) is added when MongoDB has readings of that replay
+and `runs/` has its producer summary.
 
     PYTHONPATH=analytics python -m batch.run_all      # first, once (~15 min on a laptop)
+    ./scripts/run_all.sh --fresh --start 2007-12-01 --end 2008-02-29 --rate 4000 --no-dashboard   # official replay
     python scripts/results.py                          # ~20 s
 """
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import matplotlib
@@ -44,6 +48,110 @@ plt.rcParams.update({
 
 
 # ------------------------------------------------------------------ numbers -----------------
+OFFICIAL = ("2007-12-01", "2008-02-29")      # the replay recommended in section 2 and run with run_all.sh
+LOCAL = timedelta(hours=2)                   # thresholds.yaml local_day.utc_offset_hours
+
+
+def run_summary(start: str, end: str) -> dict | None:
+    """Newest replay producer summary (runs/<run_id>.json) for exactly this range."""
+    runs = [json.loads(p.read_text()) for p in (ROOT / "runs").glob("replay-*.json")]
+    runs = [r for r in runs if r.get("start") == start and r.get("end") == end and r.get("finished_ts")]
+    return max(runs, key=lambda r: r["started_ts"]) if runs else None
+
+
+def _utc(ts: str) -> datetime:
+    return datetime.fromisoformat(ts.replace("Z", "+00:00")).replace(tzinfo=None)
+
+
+def official_replay(db, start: str, end: str) -> dict | None:
+    """Counts and pipeline numbers of the official replay (MongoDB `mawsim`, stream replay)."""
+    run = run_summary(start, end)
+    t0, t1 = datetime.fromisoformat(start), datetime.fromisoformat(end) + timedelta(days=1)
+    rng = {"$gte": t0, "$lt": t1}
+    readings = db.readings_hourly.count_documents({"stream": "replay", "ts": rng})
+    if not run or not readings:
+        return None
+    win = {d["_id"]: d["n"] for d in db.window_aggregates.aggregate([
+        {"$match": {"stream": "replay", "window_start": rng}}, {"$group": {"_id": "$metric", "n": {"$sum": 1}}}])}
+    alerts = pd.DataFrame(list(db.alerts.aggregate([
+        {"$match": {"stream": "replay", "window_start": rng}},
+        {"$group": {"_id": "$type", "n": {"$sum": 1}, "st": {"$addToSet": "$station_id"}}},
+        {"$project": {"type": "$_id", "n": 1, "stations": {"$size": "$st"}}}])))
+    # frost nights: distinct stations with a frost alert whose 12 h window ends on that local date
+    nights = pd.DataFrame(list(db.alerts.aggregate([
+        {"$match": {"stream": "replay", "type": "frost", "window_start": rng}},
+        {"$project": {"station_id": 1, "night": {"$dateToString": {
+            "format": "%Y-%m-%d", "date": {"$add": ["$window_end", int(LOCAL.total_seconds() * 1000)]}}}}},
+        {"$group": {"_id": "$night", "st": {"$addToSet": "$station_id"}}},
+        {"$project": {"n": {"$size": "$st"}}}, {"$sort": {"n": -1}}, {"$limit": 1}])))
+    gov = pd.DataFrame(list(db.governorate_windows.find(
+        {"stream": "replay", "window_start": {"$gte": t0 - LOCAL, "$lt": t1}},
+        {"_id": 0, "gov_code": 1, "window_start": 1, "alert_stations_hll": 1, "active_stations_hll": 1})))
+    # pipeline metrics written while this run was processed (producer start -> last Q1 batch + margin)
+    w0, w1 = _utc(run["started_ts"]) - timedelta(minutes=2), _utc(run["finished_ts"]) + timedelta(hours=2)
+    m = pd.DataFrame(list(db.pipeline_metrics.find({"ts": {"$gte": w0, "$lt": w1}, "component": {"$regex": "^Q"}},
+                                                   {"_id": 0})))
+    q1 = m[(m.component == "Q1-replay") & (m.num_input_rows > 0)].sort_values("ts")
+    cnt = m[m.component == "Q1-replay-counters"]
+    queries = m[m.component.str.match(r"^Q\d+(-[A-Za-z0-9]+)*-replay$")]
+    dur = queries.groupby("component").batch_duration_ms.median().sort_values()
+    q1_rows = int(q1.num_input_rows.sum())
+    q1_span = (q1.ts.max() - q1.ts.min()).total_seconds() if len(q1) > 1 else float("nan")
+    return {
+        "run": run, "readings": readings, "windows": win, "alerts": alerts, "gov": gov,
+        "frost_night": (nights.iloc[0]["_id"], int(nights.iloc[0]["n"])) if not nights.empty else None,
+        "q1_rows": q1_rows, "q1_rate": q1_rows / q1_span if q1_span == q1_span and q1_span > 0 else float("nan"),
+        "q1_peak": float(q1.input_rows_per_sec.max()) if len(q1) else float("nan"),
+        "q1_done_after_s": (q1.ts.max() - _utc(run["finished_ts"])).total_seconds() if len(q1) else float("nan"),
+        "dup_dropped": int(cnt.get("dup_dropped", pd.Series(dtype=float)).sum()),
+        "malformed": int(cnt.get("malformed", pd.Series(dtype=float)).sum()),
+        "watermark_dropped": int(queries.num_rows_dropped_by_watermark.fillna(0).sum()),
+        "batch_ms": dur,
+    }
+
+
+def official_section(o: dict, names: dict, frost: pd.DataFrame) -> str:
+    run = o["run"]
+    sent, secs = run["messages_sent"], (_utc(run["finished_ts"]) - _utc(run["started_ts"])).total_seconds()
+    expected = run["originals"]
+    a = o["alerts"].sort_values("n", ascending=False)
+    a_t = pd.DataFrame({"Alert": a.type, "Alerts": a.n.map("{:,}".format), "Stations": a.stations.map("{:,}".format)})
+    w_t = ", ".join(f"{n:,} `{k}`" for k, n in sorted(o["windows"].items()))
+    g = o["gov"].copy()
+    peak = ""
+    if not g.empty:
+        g["day"] = (pd.to_datetime(g.window_start) + LOCAL).dt.normalize()
+        d = g.groupby("day")[["alert_stations_hll", "active_stations_hll"]].sum()
+        d = d[d.active_stations_hll >= 900]
+        if not d.empty:
+            day = d.alert_stations_hll.idxmax()
+            top = g[g.day == day].sort_values("alert_stations_hll", ascending=False).iloc[0]
+            peak = (f"\n- **Governorates (Q4, HyperLogLog):** the most stations with frost, heat or wet hours on one day "
+                    f"was {day:%d %b %Y}: {int(d.loc[day, 'alert_stations_hll']):,} of {int(d.loc[day, 'active_stations_hll']):,}; "
+                    f"{names.get(top.gov_code, top.gov_code)} led with {int(top.alert_stations_hll)} stations.")
+    night = ""
+    if o["frost_night"]:
+        nd, nn = o["frost_night"]
+        bn = frost.loc[f"{run['start'][:4]}-{run['end'][2:4]}"] if f"{run['start'][:4]}-{run['end'][2:4]}" in frost.index else None
+        night = (f"\n- **Cross-check with the batch:** the streaming frost alerts peak on the night ending {nd} with "
+                 f"{nn} of 969 stations; the batch's worst night is "
+                 + (f"{bn.worst_night} with {bn.worst_night_stations} stations." if bn is not None else "not in the batch table."))
+    dur = "; ".join(f"{c.replace('-replay', '')} {v / 1000:.1f} s" for c, v in o["batch_ms"].items())
+    return f"""
+## 6. Official replay through Kafka and Spark (Q1–Q4)
+`./scripts/run_all.sh --fresh --start {run['start']} --end {run['end']} --rate {run['rate']:,.0f}` (run `{run['run_id']}`).
+
+| | Value |
+|---|---|
+| Producer | {sent:,} messages in {secs / 60:.1f} min ({sent / secs:,.0f} msg/s) |
+| Q1 → `readings_hourly` | **{o['readings']:,} of {expected:,} readings ({o['readings'] / expected:.2%})**; {o['malformed']:,} malformed, {o['dup_dropped']:,} dropped as duplicates by the Bloom filter |
+| Q1 throughput | {o['q1_rate']:,.0f} rows/s on average, peak {o['q1_peak']:,.0f} rows/s; last micro-batch {o['q1_done_after_s']:,.0f} s after the producer finished |
+| Q2 windows | {w_t} |
+| Late rows dropped by the 6 h watermark | {o['watermark_dropped']:,} |
+| Median micro-batch duration | {dur} |
+
+{md_table(a_t)}{night}{peak}
+"""
 def frost_by_season() -> pd.DataFrame:
     """Per season: station-days with >= 2 frost hours (the frost alert needs 2 h below 0 °C), station-days
     at or below -2 °C (severe), stations with any frost, and the worst night."""
@@ -274,12 +382,12 @@ def main() -> None:
     heat = trends.set_index("metric").loc[TREND_METRICS["heat_hours"][0]]
     pk = frost.loc[pick]
     s0, s1 = int(pick[:4]), int(pick[:4]) + 1
+    official = official_replay(db, *OFFICIAL)
 
     md = f"""# Results (T36)
 
 > Generated by `python scripts/results.py` from the batch output (`analytics/data_batch/`, MongoDB `mawsim`).
-> Do not edit the numbers by hand; re-run the script. Streaming results (official replay, Q1–Q4) are added
-> once `streaming/` is integrated.
+> Do not edit the numbers by hand; re-run the script. {"Section 6 is the official replay through Kafka and Q1–Q4." if official else "The official replay (section 6) has not been run yet."}
 
 ## 1. Scale of the batch run
 | | Value |
@@ -336,6 +444,8 @@ because there are only 969 distinct stations; it wins only when there are many d
 
 ![PDS](results/pds_guarantee_vs_measured.png)
 """
+    if official is not None:
+        md += official_section(official, names, frost)
     OUT_MD.write_text(md)
     print(f"wrote {OUT_MD.relative_to(ROOT)} and {len(list(FIG.glob('*.png')))} figures in {FIG.relative_to(ROOT)}/")
 
