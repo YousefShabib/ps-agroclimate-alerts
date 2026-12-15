@@ -68,7 +68,8 @@ def official_replay(db, start: str, end: str) -> dict | None:
     run = run_summary(start, end)
     t0, t1 = datetime.fromisoformat(start), datetime.fromisoformat(end) + timedelta(days=1)
     rng = {"$gte": t0, "$lt": t1}
-    readings = db.readings_hourly.count_documents({"stream": "replay", "ts": rng})
+    # POWER hours are hour-ending: --start 2007-12-01 --end 2008-02-29 gives 01:00 on 1 Dec ... 00:00 on 1 Mar
+    readings = db.readings_hourly.count_documents({"stream": "replay", "ts": {"$gt": t0, "$lte": t1}})
     if not run or not readings:
         return None
     win = {d["_id"]: d["n"] for d in db.window_aggregates.aggregate([
@@ -106,6 +107,8 @@ def official_replay(db, start: str, end: str) -> dict | None:
         "dup_dropped": int(cnt.get("dup_dropped", pd.Series(dtype=float)).sum()),
         "malformed": int(cnt.get("malformed", pd.Series(dtype=float)).sum()),
         "watermark_dropped": int(queries.num_rows_dropped_by_watermark.fillna(0).sum()),
+        "watermark_by_query": queries.groupby("component").num_rows_dropped_by_watermark.sum()
+                                     .loc[lambda s: s > 0].sort_values(ascending=False).astype(int),
         "batch_ms": dur,
     }
 
@@ -137,6 +140,9 @@ def official_section(o: dict, names: dict, frost: pd.DataFrame) -> str:
                  f"{nn} of 969 stations; the batch's worst night is "
                  + (f"{bn.worst_night} with {bn.worst_night_stations} stations." if bn is not None else "not in the batch table."))
     dur = "; ".join(f"{c.replace('-replay', '')} {v / 1000:.1f} s" for c, v in o["batch_ms"].items())
+    wm = ", ".join(f"{c.replace('-replay', '')} {v:,}" for c, v in o["watermark_by_query"].items()) or "none"
+    fp = (f" (the run injected no duplicates, so these are almost surely Bloom false positives: "
+          f"{o['dup_dropped'] / sent:.3%} of readings, design rate 1%)") if run.get("dup_rate", 0) == 0 and o["dup_dropped"] else ""
     return f"""
 ## 6. Official replay through Kafka and Spark (Q1–Q4)
 `./scripts/run_all.sh --fresh --start {run['start']} --end {run['end']} --rate {run['rate']:,.0f}` (run `{run['run_id']}`).
@@ -144,14 +150,22 @@ def official_section(o: dict, names: dict, frost: pd.DataFrame) -> str:
 | | Value |
 |---|---|
 | Producer | {sent:,} messages in {secs / 60:.1f} min ({sent / secs:,.0f} msg/s) |
-| Q1 → `readings_hourly` | **{o['readings']:,} of {expected:,} readings ({o['readings'] / expected:.2%})**; {o['malformed']:,} malformed, {o['dup_dropped']:,} dropped as duplicates by the Bloom filter |
+| Q1 → `readings_hourly` | **{o['readings']:,} of {expected:,} readings ({o['readings'] / expected:.3%})**; {o['malformed']:,} malformed, {o['dup_dropped']:,} dropped as duplicates by the Bloom filter{fp} |
 | Q1 throughput | {o['q1_rate']:,.0f} rows/s on average, peak {o['q1_peak']:,.0f} rows/s; last micro-batch {o['q1_done_after_s']:,.0f} s after the producer finished |
 | Q2 windows | {w_t} |
-| Late rows dropped by the 6 h watermark | {o['watermark_dropped']:,} |
+| State rows dropped by the 6 h watermark | {o['watermark_dropped']:,} ({wm}); see the note below |
 | Median micro-batch duration | {dur} |
 
 {md_table(a_t)}{night}{peak}
+- **Why rows fall behind the watermark with no late data injected:** the replay squeezes about
+  {sent / max(secs, 1) / 969:,.1f} hours of event time into each second, so one Q1 micro-batch carries up to
+  {20_000 / 969:,.0f} hours (maxOffsetsPerTrigger 20,000), written to `weather.clean` in no time order. Q2 cuts
+  that topic at other offsets, so a few rows arrive one batch after newer rows have already moved the watermark
+  more than 6 h ahead. The counts are window state rows (one reading feeds up to 12 sliding windows), not readings.
+  In the live stream one hour of event time takes one hour, so this cannot happen there.
 """
+
+
 def frost_by_season() -> pd.DataFrame:
     """Per season: station-days with >= 2 frost hours (the frost alert needs 2 h below 0 °C), station-days
     at or below -2 °C (severe), stations with any frost, and the worst night."""

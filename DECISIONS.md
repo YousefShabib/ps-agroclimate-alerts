@@ -79,3 +79,14 @@
 ## 2026-12-15 · `run_all.sh --fresh` for replaying an older season
 - **Context:** Q2–Q4 keep their event-time watermark in the checkpoint, and every job reads Kafka from `earliest` on a new checkpoint. After the January 2022 smoke run, a 2007-08 replay on the same checkpoints (or on new ones reading the old 2022 messages first) drops every 2007 row as late.
 - **Decision:** `--fresh` puts the checkpoints (and Q1's Bloom filter and Q4's sketch, which are saved there) in a new `checkpoints/run-<time>/` and starts each job with `--starting-offsets latest` (Ansam's option). The jobs subscribe before the producer starts (45 s warm-up), so no message of the run is missed. Kafka and MongoDB are not touched; nothing is deleted.
+
+## 2026-12-15 · "My location" on the Alerts page: browser GPS plus a town list
+The Alerts page answers "is there frost where I am?": the user's position goes to the nearest of the 969
+stations (haversine, `dashboard/locate.py`), the map zooms on it and a card shows the distance and that
+station's latest alert. Two ways in, because each one fails somewhere the other does not:
+- **Browser GPS** (`streamlit-js-eval`, the browser Geolocation API): exact on a phone, but on a laptop it is
+  Wi-Fi based (often ±1–5 km), it needs the user's permission and a secure page (`localhost` or HTTPS; a LAN
+  address such as `http://192.168.x.x` is refused by the browser), and some browsers refuse it outright.
+- **Town list** (26 towns, all 16 governorates, centres ±1 km): always works, offline too, so it is the one to
+  use in the live demo. A test checks that each town's nearest station is within 2.5 km and in its governorate.
+The position stays in the browser session; nothing is written to MongoDB.
