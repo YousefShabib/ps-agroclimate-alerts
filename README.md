@@ -124,7 +124,7 @@ Open http://localhost:8501. It refreshes every 5 s. The stream (replay / live) i
 
 | Page | Shows | MongoDB |
 |---|---|---|
-| Alerts | headline numbers, station map coloured by latest alert, latest 50 alerts, frost windows of one station | `alerts`, `window_aggregates`, `stations` |
+| Alerts | headline numbers, "my location" (browser GPS or a town list → nearest station, its latest alert, map zoomed on it), station map coloured by latest alert, latest 50 alerts, frost windows of one station | `alerts`, `window_aggregates`, `stations` |
 | Governorates | stations with frost / heat / wet hours vs active stations per governorate and local day (HyperLogLog), stations with alert hours per day, top 10 stations of a governorate (Count-Min Sketch, exact counts beside it once the batch fills them); table view | `governorate_windows` |
 | Pipeline health | replay control panel (pause / resume, rate, jump; confirmed from the producer's next report), status of every producer and Spark query (running / paused / no recent report), producer rate vs Q1 read rate, micro-batch duration, late rows dropped by the watermark, state size; table view of every row | `pipeline_metrics` |
 | Season vs normal | rain so far as % of the normal median per governorate on any day of a season (dry = below the 20th percentile), and one governorate's cumulative curve inside its 20th-80th percentile band | `season_vs_normal` (batch B3) |

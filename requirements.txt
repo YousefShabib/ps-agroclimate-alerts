@@ -13,4 +13,5 @@ matplotlib>=3.8
 pytest>=8
 streamlit>=1.40
 pydeck>=0.9
+streamlit-js-eval==1.0.0     # "Use my location" button on the Alerts page (browser Geolocation API)
 plotly>=5.20
