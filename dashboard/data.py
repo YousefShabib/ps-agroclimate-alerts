@@ -565,3 +565,106 @@ def pds_title(acc: pd.DataFrame, structure: str) -> str:
            f"{1 / ratio:,.1f}× more memory than exact, which is small here (few distinct values)" if ratio < 1 else
            "about the same memory as exact")
     return f"{name.split(':')[0]}: measured error {held} the guarantee; at {key} = {row.param:g} it uses {mem}"
+
+
+# ------------------------------------------------------------------ governorates (T24, Q4) -
+LOCAL_UTC_OFFSET_H = 2            # contracts/thresholds.yaml local_day.utc_offset_hours (fixed UTC+2)
+EVENT_LABEL = {"frost_hour": "Frost hours (< 0 °C)", "heat_hour": "Heat hours (> 35 °C)",
+               "wet_hour": "Wet hours (≥ 1 mm)"}
+
+
+def read_gov_windows(db, stream: str) -> pd.DataFrame:
+    """Q4 output (`governorate_windows`): one row per governorate and local day, newest first. Exact
+    columns (`*_exact`, `top10_exact`) exist only where Beesan's batch filled them."""
+    cols = {"_id": 0, "gov_code": 1, "window_start": 1, "window_end": 1, "active_stations_hll": 1,
+            "alert_stations_hll": 1, "n_readings": 1, "rsd": 1, "top10_cms": 1, "active_stations_exact": 1,
+            "alert_stations_exact": 1, "top10_exact": 1}
+    df = pd.DataFrame(list(db.governorate_windows.find({"stream": stream}, cols)))
+    if df.empty:
+        return df
+    df["window_start"] = pd.to_datetime(df["window_start"], utc=True)
+    df["day"] = local_day(df["window_start"])
+    for c in ("active_stations_hll", "alert_stations_hll", "n_readings", "active_stations_exact",
+              "alert_stations_exact"):
+        df[c] = pd.to_numeric(df[c], errors="coerce") if c in df else float("nan")
+    return df.sort_values(["window_start", "gov_code"], ascending=[False, True]).reset_index(drop=True)
+
+
+def local_day(window_start: pd.Series) -> pd.Series:
+    """Q4 windows start at 00:00 local (22:00 UTC the day before) -> the local calendar day."""
+    return (window_start + pd.Timedelta(hours=LOCAL_UTC_OFFSET_H)).dt.tz_localize(None).dt.normalize()
+
+
+def gov_day_options(df: pd.DataFrame, stream: str) -> tuple[pd.DataFrame, int]:
+    """Days newest first with the hours they cover (readings per active station), and the default index:
+    the newest day for live (today is always partial), the newest complete day (>= 23 h) for a replay,
+    whose first and last day are usually cut by the replay range."""
+    if df.empty:
+        return pd.DataFrame(columns=["day", "hours"]), 0
+    d = df.groupby("day", as_index=False).agg(n=("n_readings", "sum"), a=("active_stations_hll", "sum"))
+    d["hours"] = (d.n / d.a.where(d.a > 0)).fillna(0).round().clip(upper=24).astype(int)
+    d = d.sort_values("day", ascending=False).reset_index(drop=True)[["day", "hours"]]
+    full = d.index[d.hours >= 23]
+    return d, (int(full[0]) if stream == "replay" and len(full) else 0)
+
+
+def gov_day(df: pd.DataFrame, day, names: dict) -> pd.DataFrame:
+    """One row per governorate on a local day, most alert stations first, with the alert share."""
+    d = df[df.day == pd.Timestamp(day)].copy()
+    if d.empty:
+        return d
+    d["name"] = d.gov_code.map(names).fillna(d.gov_code)
+    d["share"] = (d.alert_stations_hll / d.active_stations_hll.where(d.active_stations_hll > 0)).clip(upper=1)
+    return d.sort_values(["alert_stations_hll", "share", "name"], ascending=[False, False, True]).reset_index(drop=True)
+
+
+def gov_day_title(snap: pd.DataFrame, day) -> str:
+    """Insight title for the governorate bar chart."""
+    when = f"{pd.Timestamp(day):%d %b %Y}"
+    if snap.empty:
+        return f"{when}: no governorate data"
+    total = int(snap.alert_stations_hll.sum())
+    if total == 0:
+        return f"{when}: no station had a frost, heat or wet hour in any of the {len(snap)} governorates"
+    top = snap.iloc[0]
+    hit = int((snap.alert_stations_hll > 0).sum())
+    share = f" ({top.share:.0%} of its {int(top.active_stations_hll)} active)" if pd.notna(top.share) else ""
+    return (f"{when}: {top['name']} had the most stations with alert hours, {int(top.alert_stations_hll)}"
+            f"{share}; {hit} of {len(snap)} governorates were hit")
+
+
+def gov_daily_totals(df: pd.DataFrame) -> pd.DataFrame:
+    """Stations with alert hours per local day, summed over governorates (HLL counts per governorate are
+    disjoint: a station belongs to one governorate), oldest first."""
+    if df.empty:
+        return pd.DataFrame(columns=["day", "alert_stations", "active_stations"])
+    t = df.groupby("day", as_index=False).agg(alert_stations=("alert_stations_hll", "sum"),
+                                               active_stations=("active_stations_hll", "sum"))
+    return t.sort_values("day").reset_index(drop=True)
+
+
+def top10_table(row) -> pd.DataFrame:
+    """Top-10 stations of one governorate-day: CMS estimate, and the exact count where the batch has it.
+    A Count-Min Sketch never underestimates, so est_hours >= exact_hours."""
+    cms = row.get("top10_cms") if hasattr(row, "get") else None
+    if not isinstance(cms, list) or not cms:
+        return pd.DataFrame(columns=["rank", "station_id", "event_type", "est_hours", "exact_hours"])
+    t = pd.DataFrame(cms).rename(columns={"est_count": "est_hours"})
+    exact = row.get("top10_exact")
+    if isinstance(exact, list) and exact:
+        e = pd.DataFrame(exact).rename(columns={"count": "exact_hours"})
+        t = t.merge(e[["station_id", "event_type", "exact_hours"]], on=["station_id", "event_type"], how="left")
+    else:
+        t["exact_hours"] = float("nan")
+    t = t.sort_values(["est_hours", "station_id"], ascending=[False, True]).head(10).reset_index(drop=True)
+    t.insert(0, "rank", range(1, len(t) + 1))
+    return t[["rank", "station_id", "event_type", "est_hours", "exact_hours"]]
+
+
+def top10_title(t: pd.DataFrame, name: str, day) -> str:
+    when = f"{pd.Timestamp(day):%d %b}"
+    if t.empty:
+        return f"{name}, {when}: no station had an alert hour"
+    r = t.iloc[0]
+    kind = EVENT_LABEL.get(r.event_type, r.event_type).split(" (")[0].lower()
+    return f"{name}, {when}: {r.station_id} leads with ~{int(r.est_hours)} {kind} (Count-Min estimate)"
