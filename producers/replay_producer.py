@@ -48,6 +48,7 @@ from producers.common import (  # noqa: E402
 
 STATIONS = ROOT / "data" / "stations" / "stations.csv"
 POWER_DIR = ROOT / "data" / "power" / "hourly"
+SAMPLE = ROOT / "data" / "sample" / "power_hourly_sample.parquet"
 RUNS_DIR = ROOT / "runs"
 VALUES = ("t2m", "rh2m", "ws2m", "precip")
 DUP_MAX_GAP = 200          # a duplicate is re-sent 0..200 messages after the original
@@ -57,18 +58,29 @@ log = logging.getLogger("replay_producer")
 
 
 # ---------------------------------------------------------------- data ---------------------
-def load_hours(start: date, end: date, parquet: Path | None) -> pd.DataFrame:
+def load_hours(start: date, end: date, parquet: Path | None, power_dir: Path = POWER_DIR,
+               sample: Path = SAMPLE) -> pd.DataFrame:
     """Cell-level hourly rows with start < ts <= end + 1 day (ts = end of the hour)."""
+    lo = pd.Timestamp(start, tz="UTC")
+    hi = pd.Timestamp(end, tz="UTC") + pd.Timedelta(days=1)
     if parquet:
         files = [parquet]
     else:
         files = [f for y in range(start.year, end.year + 2)
-                 for f in sorted((POWER_DIR / f"year={y}").glob("*.parquet"))]
+                 for f in sorted((power_dir / f"year={y}").glob("*.parquet"))]
+    if not files and sample.exists():
+        # fresh clone without the full history: the committed sample (Nov 2021 - Mar 2022) covers the
+        # smoke and demo days, so use it when the whole range is inside it
+        cover = pd.read_parquet(sample, columns=["ts"]).ts
+        if cover.min() <= lo + pd.Timedelta(hours=1) and cover.max() >= hi:
+            log.info("data/power/hourly has no files for this range: using the committed sample %s",
+                     sample.relative_to(ROOT) if sample.is_relative_to(ROOT) else sample)
+            files = [sample]
     if not files:
-        raise SystemExit(f"no Parquet files for {start}..{end}: run scripts/download_power.py first")
+        raise SystemExit(f"no Parquet files for {start}..{end} in {power_dir}. The committed sample only covers "
+                         "2021-11-01 -> 2022-03-31. Get the full history (README, 'Full history'): unzip the "
+                         "Google Drive copy into data/power/, or run scripts/download_power.py --years 2001-2026")
     df = pd.concat(pd.read_parquet(f) for f in files)
-    lo = pd.Timestamp(start, tz="UTC")
-    hi = pd.Timestamp(end, tz="UTC") + pd.Timedelta(days=1)
     df = df[(df.ts > lo) & (df.ts <= hi)]
     return df.sort_values(["ts", "cell_id"]).reset_index(drop=True)
 
