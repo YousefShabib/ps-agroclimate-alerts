@@ -29,10 +29,14 @@ the diagram is drawn by `python scripts/draw_architecture.py` (PNG + SVG in `doc
 | Run script, CI | `run_all.sh` (+ `--smoke`), GitHub Actions | `scripts/`, `.github/` | Yousef |
 
 ## Quick start
-Requirements: Docker (with Compose v2), Python 3.11, Java 17.
+Requirements: Docker (with Compose v2), Python 3.11 (not 3.12+: PySpark 3.5 and the pinned pandas/numpy), Java 17.
 
 ```bash
-python3.11 -m venv .venv && source .venv/bin/activate
+# a Python 3.11 environment in .venv/ (run_all.sh uses .venv/bin/python); pick ONE of:
+conda create -y -p .venv python=3.11      # Anaconda / Miniconda
+uv venv --python 3.11 .venv               # uv (downloads Python 3.11 if needed)
+python3.11 -m venv .venv                  # if python3.11 is installed
+source .venv/bin/activate                 # with conda: conda activate ./.venv
 pip install -r requirements.txt
 
 ./scripts/run_all.sh --smoke         # ~4 min: whole pipeline on a 2-day replay, then checks MongoDB counts
@@ -42,7 +46,15 @@ pip install -r requirements.txt
 969 stations in MongoDB, the Spark jobs Q1–Q4 for the replay stream (from `streaming/`), the replay
 producer and the dashboard. Ctrl+C stops every process it started; Kafka and MongoDB keep running
 (`docker compose down` stops them). Logs go to `logs/run_all/`. Options: `--start`, `--end`, `--rate`,
-`--no-dashboard`; `./scripts/run_all.sh --help` lists them.
+`--no-dashboard`, `--fresh`; `./scripts/run_all.sh --help` lists them.
+
+**Replaying an older season after a newer one needs `--fresh`.** The Spark jobs keep their watermark in
+`checkpoints/`: after a 2022 replay it sits in January 2022, so every 2007 reading would be dropped as
+late. `--fresh` gives the jobs new checkpoints (`checkpoints/run-<time>/`) and makes them read only the
+messages the producer sends from now on. The official replay:
+```bash
+./scripts/run_all.sh --fresh --start 2007-12-01 --end 2008-02-29 --rate 4000
+```
 
 `--smoke` passes when the producer sent every message and MongoDB has rows whose event time falls in
 the replayed days (`scripts/smoke_check.py`). It runs Ansam's Q1–Q4 from `streaming/`; without that folder
@@ -112,7 +124,8 @@ Open http://localhost:8501. It refreshes every 5 s. The stream (replay / live) i
 
 | Page | Shows | MongoDB |
 |---|---|---|
-| Alerts | headline numbers, station map coloured by latest alert, latest 50 alerts, frost windows of one station | `alerts`, `window_aggregates`, `stations` |
+| Alerts | headline numbers, "my location" (browser GPS or a town list → nearest station, its latest alert, map zoomed on it), station map coloured by latest alert, latest 50 alerts, frost windows of one station | `alerts`, `window_aggregates`, `stations` |
+| Governorates | stations with frost / heat / wet hours vs active stations per governorate and local day (HyperLogLog), stations with alert hours per day, top 10 stations of a governorate (Count-Min Sketch, exact counts beside it once the batch fills them); table view | `governorate_windows` |
 | Pipeline health | replay control panel (pause / resume, rate, jump; confirmed from the producer's next report), status of every producer and Spark query (running / paused / no recent report), producer rate vs Q1 read rate, micro-batch duration, late rows dropped by the watermark, state size; table view of every row | `pipeline_metrics` |
 | Season vs normal | rain so far as % of the normal median per governorate on any day of a season (dry = below the 20th percentile), and one governorate's cumulative curve inside its 20th-80th percentile band | `season_vs_normal` (batch B3) |
 | Trends | Theil-Sen slope per decade for each governorate (significant if Mann-Kendall p < 0.05) for rainfall, frost hours, heat hours, longest dry spell, sowing-window opening; one governorate's seasons with its trend line | `trends` (batch B4) |

@@ -66,3 +66,25 @@ other one first (`kill -TERM <pid>` shuts mongod down cleanly), then re-run `loa
 ## Backup video
 Record one good run of the whole script (screen + voice) and keep it on the laptop and on Drive,
 in case the live demo fails in class.
+
+---
+
+# Final presentation demo (official season 2007-08)
+
+`mawsim` already holds the official replay (RESULTS §6), so every dashboard page has the full season before
+the demo starts. The live part replays the coldest night again on top of it.
+
+| Time | Show | How |
+|---|---|---|
+| 0:00 | Alerts page, choose town **Nablus** (or press 📍 Use my location on a phone) | card: nearest station S0220, 0.5 km; frost chart of S0220 peaks on 13–14 Jan 2008 |
+| 0:40 | Start the replay of the frost night | `./scripts/run_all.sh --fresh --start 2008-01-12 --end 2008-01-15 --rate 2000` (4 days, 93,024 messages, ~47 s) |
+| 1:20 | Pipeline health: rows/s per query, batch duration, watermark | the lines move while the producer runs |
+| 2:00 | Governorates: 14 Jan 2008, top-10 stations by frost hours (Count-Min) | |
+| 2:40 | Why the document counts do not grow | every sink upserts on a fixed `_id` (`replay\|S0220\|…`), so replaying the same hours rewrites the same documents: exactly-once results from at-least-once delivery |
+
+- `--fresh` gives new checkpoints and reads only the messages of this run (`--starting-offsets latest`).
+- To show the Bloom filter at work: while the jobs still run, replay the next day with 2% duplicates in a
+  second terminal, `python producers/replay_producer.py --start 2008-01-16 --end 2008-01-16 --rate 2000 --dup-rate 0.02`
+  (a later day, so the watermark keeps it). Q1's `dup_dropped` counter in Pipeline health rises by about 465.
+- Use the town list, not GPS, in class: the room's network may not give a usable position, and an
+  `http://<LAN IP>` address is refused by the browser's Geolocation API (only `localhost` or HTTPS).

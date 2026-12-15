@@ -2,6 +2,8 @@
 
 Reads MongoDB only (docs/CONTRACTS.md §4). Pages:
     Alerts           map, latest alerts, frost windows                 (views/alerts.py)
+    Governorates     stations with alert hours per governorate (HLL) and top 10 (CMS) (governorate_windows, Q4)
+                     (views/governorates.py)
     Pipeline health  producer and Spark query metrics (pipeline_metrics) (views/health.py)
     Season vs normal cumulative rain against the 2001-2025 normal (season_vs_normal, batch B3) (views/season.py)
     Trends           Theil-Sen + Mann-Kendall per governorate (trends, batch B4) (views/trends.py)
@@ -35,6 +37,7 @@ if stations.empty:
 
 page = st.navigation([
     st.Page("views/alerts.py", title="Alerts", icon=":material/warning:", default=True),
+    st.Page("views/governorates.py", title="Governorates", icon=":material/map:"),
     st.Page("views/health.py", title="Pipeline health", icon=":material/monitor_heart:"),
     st.Page("views/season.py", title="Season vs normal", icon=":material/water_drop:"),
     st.Page("views/trends.py", title="Trends", icon=":material/trending_up:"),

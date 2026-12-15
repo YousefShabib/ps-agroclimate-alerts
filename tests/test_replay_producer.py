@@ -129,3 +129,15 @@ def test_metrics_doc_follows_contract_id():
     assert (d2["replay_start"], d2["replay_end"], d2["paused"]) == ("2022-01-16T01:00:00Z", "2022-01-20T00:00:00Z", True)
     assert d["component"] == "replay_producer" and d["input_rows_per_sec"] == 4.0
     assert d["injected"]["duplicate"] == inj.counts["duplicate"]
+
+
+def test_fresh_clone_falls_back_to_the_committed_sample(tmp_path):
+    # no data/power/hourly (fresh clone): the smoke days 17-18 Jan 2022 come from the sample
+    df = load_hours(date(2022, 1, 17), date(2022, 1, 18), None, power_dir=tmp_path)
+    assert df.ts.nunique() == 48 and df.cell_id.nunique() == 8
+
+
+def test_range_outside_the_sample_says_how_to_get_the_history(tmp_path):
+    import pytest
+    with pytest.raises(SystemExit, match="Google Drive"):
+        load_hours(date(2007, 12, 1), date(2008, 2, 29), None, power_dir=tmp_path)

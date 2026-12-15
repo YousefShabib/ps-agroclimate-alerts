@@ -36,3 +36,15 @@ def test_fallback_and_short_producer_run():
 def test_unknown_mode():
     with pytest.raises(ValueError):
         evaluate("batch", {}, 1, None)
+
+
+def test_reset_streaming_matches_only_one_stream_and_never_batch():
+    import re
+
+    from reset_streaming import NEVER, STREAM_COLLECTIONS, metrics_filter
+    assert not NEVER & set(STREAM_COLLECTIONS)
+    rx = metrics_filter("replay")["$or"][1]["component"]["$regex"]
+    names = ["Q1-replay", "Q1-replay-counters", "Q2-frost12h-replay", "Q4-cms-replay", "Q1-live", "Q5-forecast"]
+    assert [n for n in names if re.match(rx, n)] == names[:4]
+    lrx = metrics_filter("live")["$or"][1]["component"]["$regex"]
+    assert [n for n in names if re.match(lrx, n)] == ["Q1-live", "Q5-forecast"]
