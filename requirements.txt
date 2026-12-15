@@ -1,9 +1,9 @@
 pyspark==3.5.10
 confluent-kafka>=2.4
 pymongo>=4.7
-pandas>=2.2
-pyarrow>=15
-numpy>=1.26
+pandas==2.2.3      # PySpark 3.5 breaks on pandas 3 / numpy 2 (Q3 applyInPandasWithState);
+numpy==1.26.4      #   same pins as streaming/requirements.txt, see DECISIONS.md
+pyarrow==17.0.0
 pyyaml>=6
 mmh3>=4            # analytics/mawsim_pds (Bloom, CMS hashing)
 requests>=2.31

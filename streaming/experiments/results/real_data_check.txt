@@ -1,0 +1,43 @@
+=== reset: topics, database mawsim_real, checkpoints ===
+=== producer: real stations, 2022-01-16 to 2022-01-19 ===
+=== waiting for Q1 to finish (readings stop growing) ===
+readings so far: 93024; letting Q2 catch up ...
+2026-12-15 03:53:52,631 INFO sent 90117 (3000 msg/s), event time 2022-01-19T21:00:00Z
+2026-12-15 03:53:53,616 INFO done: 93024 messages in 31.0 s (2998 msg/s); injected late=0 duplicate=0
+2026-12-15 03:53:53,639 INFO run summary: runs/replay-20261215T005322Z.json
+=== result (database mawsim_real) ===
+{
+  readings: 93024,
+  stations: 969,
+  windows: [
+    {
+      _id: 'heat1d',
+      n: 4845
+    },
+    {
+      _id: 'frost12h',
+      n: 103683
+    },
+    {
+      _id: 'rain24h',
+      n: 115311
+    }
+  ],
+  alerts: [
+    {
+      _id: 'heavy_rain',
+      n: 11946
+    },
+    {
+      _id: 'severe_frost',
+      n: 7223
+    },
+    {
+      _id: 'frost',
+      n: 16902
+    }
+  ]
+}
+[Q1-replay] batch=2 in=19997 malformed=0 dup_dropped=0 no_station=0 out=19997
+[Q1-replay] batch=3 in=19998 malformed=0 dup_dropped=0 no_station=0 out=19998
+[Q1-replay] batch=4 in=13035 malformed=0 dup_dropped=0 no_station=0 out=13035

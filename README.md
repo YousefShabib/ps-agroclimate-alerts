@@ -45,8 +45,8 @@ producer and the dashboard. Ctrl+C stops every process it started; Kafka and Mon
 `--no-dashboard`; `./scripts/run_all.sh --help` lists them.
 
 `--smoke` passes when the producer sent every message and MongoDB has rows whose event time falls in
-the replayed days (`scripts/smoke_check.py`). Until `streaming/` is integrated it uses
-`smoke/smoke_stream.py` (Kafka → 12 h frost window → database `mawsim_smoke`) instead of Q1–Q4.
+the replayed days (`scripts/smoke_check.py`). It runs Ansam's Q1–Q4 from `streaming/`; without that folder
+it falls back to `smoke/smoke_stream.py` (Kafka → 12 h frost window → database `mawsim_smoke`).
 
 Step by step, without the script:
 ```bash
@@ -170,7 +170,7 @@ Full numbers, tables and figures: [docs/RESULTS.md](docs/RESULTS.md), generated 
 | `dashboard/` | Streamlit dashboard |
 | `smoke/` | Environment smoke test |
 | `docs/` | Architecture and contracts |
-| `streaming/` | Spark Structured Streaming jobs (integrated later) |
+| `streaming/` | Ansam's [mawsim-streaming](https://github.com/AnsamJamal1/mawsim-streaming) (git subtree): Spark Structured Streaming Q1–Q5 (`streaming/mawsim_streaming/jobs/`), MongoDB indexes (`streaming/scripts/create_indexes.py`), restart test, mock producer |
 | `analytics/` | Beesan's [mawsim-analytics](https://github.com/Beesanjian10/mawsim-analytics) (git subtree): `mawsim_pds` (Bloom filter, Count-Min Sketch + Top-K, HyperLogLog sizing), Spark SQL batch B0–B5 (`analytics/batch/`), analysis notebook B6 (`analytics/notebooks/analysis.ipynb`) |
 
 ### Team folders (git subtree)
@@ -178,8 +178,11 @@ Full numbers, tables and figures: [docs/RESULTS.md](docs/RESULTS.md), generated 
 Edit them only in the member repos; pull their new commits into this repo with:
 ```bash
 git subtree pull --prefix analytics https://github.com/Beesanjian10/mawsim-analytics.git main -m "I2: pull mawsim-analytics"
+git subtree pull --prefix streaming https://github.com/AnsamJamal1/mawsim-streaming.git main -m "I2: pull mawsim-streaming"
 ```
-`mawsim_pds` is importable with `pip install -e analytics` (or `PYTHONPATH=analytics`).
+`mawsim_pds` is importable with `pip install -e analytics` (or `PYTHONPATH=analytics`); the Spark jobs need
+`PYTHONPATH=streaming:analytics` (`run_all.sh` sets it). Each job has `--help`, e.g.
+`python -m mawsim_streaming.jobs.q5_forecast --help`; see `streaming/README.md`.
 
 ### Batch analytics (Beesan)
 B0 clean NASA POWER → B1 expand to 969 stations (lapse-rate `t2m_corr`) → B2 daily and seasonal metrics →

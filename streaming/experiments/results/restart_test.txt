@@ -1,0 +1,17 @@
+=== 1/2 baseline (never interrupted) ===
+sent 4897 messages to weather.hourly: 4800 unique readings, 97 duplicates, 0 late
+baseline: readings=4800 windows=10500 alerts=5601 clean_topic=4800
+=== 2/2 killed mid-way, then restarted with the same checkpoints ===
+sent 4897 messages to weather.hourly: 4800 unique readings, 97 duplicates, 0 late
+killing Q1 and Q2 with SIGTERM at 1469 of 4800 readings ...
+restarting Q1 and Q2 with the same checkpoints ...
+=== comparison ===
+unique readings the producer sent: 4800
+metric                  baseline   restart   result
+readings_hourly             4800      4800   OK
+missing_readings               0         0   OK
+extra_readings                 0         0   OK
+window_aggregates          10500     10500   OK
+alerts                      5601      5601   OK
+clean Kafka topic: baseline 4800, restart 4800 (+0; > 0 means a batch was re-sent after the kill: Kafka is at-least-once)
+RESULT: PASS (no missing, no duplicate documents)

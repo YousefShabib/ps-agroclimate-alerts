@@ -162,9 +162,22 @@ def is_query(component: str) -> bool:
     return not component.endswith("_producer")
 
 
+def component_dashes(components) -> dict:
+    """Line dash per component: one job can run several queries (Q2-frost12h-replay, Q2-heat1d-replay,
+    ...); they share the job's colour, so the 2nd and 3rd of a job get a dashed / dotted line."""
+    styles, seen, out = ["solid", "dash", "dot", "dashdot"], {}, {}
+    for c in components:
+        r = component_role(c)
+        out[c] = styles[seen.get(r, 0) % len(styles)]
+        seen[r] = seen.get(r, 0) + 1
+    return out
+
+
 def _metrics_match(stream: str, since=None) -> dict:
+    # Ansam's query names: Q1-replay, Q2-frost12h-replay, Q4-hll-replay, Q5-forecast (one per query);
+    # Q1's extra counters (Q1-replay-counters) are not matched.
     q: dict = {"$or": [{"component": {"$in": STREAM_PRODUCERS[stream]}},
-                       {"component": {"$regex": f"^Q\\d+-{STREAM_QUERY_SUFFIX[stream]}$"}}]}
+                       {"component": {"$regex": f"^Q\\d+(-[A-Za-z0-9]+)*-{STREAM_QUERY_SUFFIX[stream]}$"}}]}
     if since is not None:
         q["ts"] = {"$gte": since}
     return q

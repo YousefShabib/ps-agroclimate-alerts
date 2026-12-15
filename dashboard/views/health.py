@@ -13,7 +13,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from data import (
-    RATE_LIMITS, break_gaps, component_color, component_status, confirm_status, control_command,
+    RATE_LIMITS, break_gaps, component_color, component_dashes, component_status, confirm_status, control_command,
     dropped_title, duration_title, is_query, producer_state, read_metrics, rows_per_sec, send_control,
     state_title, throughput_title,
 )
@@ -62,6 +62,7 @@ def line_chart(m: pd.DataFrame, y: pd.Series, title: str, y_title: str, *, cumul
     smooth = rolling median of the last SMOOTH reports, so 4-5 noisy series stay readable."""
     st.markdown(f"**{title}**")
     comps = list(dict.fromkeys(m.component))
+    dashes = component_dashes(comps)
     fig = go.Figure()
     ends = []
     for c in comps:
@@ -75,7 +76,7 @@ def line_chart(m: pd.DataFrame, y: pd.Series, title: str, y_title: str, *, cumul
             yy = yy.rolling(SMOOTH, min_periods=1).median()
         xs, ys = break_gaps(g.ts, yy)
         fig.add_scatter(x=xs, y=ys, name=c, mode="lines", connectgaps=False,
-                        line=dict(color=component_color(c, DARK), width=2),
+                        line=dict(color=component_color(c, DARK), width=2, dash=dashes[c]),
                         hovertemplate=f"%{{y:{fmt}}}<extra>{c}</extra>")
         ends.append((g.ts.iloc[-1], yy.iloc[-1], c))
     if not fig.data:

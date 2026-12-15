@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mawsim-streaming"
+version = "0.1.0"
+description = "Mawsim Stream - Spark Structured Streaming (Q1-Q5) and MongoDB design"
+requires-python = ">=3.11,<3.12"
+dependencies = ["pyspark==3.5.10", "confluent-kafka", "pymongo", "pandas==2.2.3", "numpy==1.26.4",
+    "pyarrow==17.0.0", "pyyaml", "mmh3"]
+
+[tool.setuptools.packages.find]
+include = ["mawsim_streaming*"]
+
+[tool.black]
+line-length = 100

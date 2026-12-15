@@ -1,0 +1,1 @@
+"""Mawsim Stream - Spark Structured Streaming package (Ansam)."""

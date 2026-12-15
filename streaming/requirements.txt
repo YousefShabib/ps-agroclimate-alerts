@@ -1,0 +1,10 @@
+pyspark==3.5.10
+confluent-kafka
+pymongo
+pandas==2.2.3
+numpy==1.26.4
+pyarrow==17.0.0
+pyyaml
+mmh3
+pytest
+black

@@ -56,6 +56,8 @@ if [ -n "${PYTHON:-}" ]; then PY="$PYTHON"
 elif [ -x "$ROOT/.venv/bin/python" ]; then PY="$ROOT/.venv/bin/python"
 else PY="$(command -v python3)"; fi
 
+# Spark's Python workers must use the driver's interpreter (else PYTHON_VERSION_MISMATCH in Q1/Q3 UDFs)
+export PYSPARK_PYTHON="${PYSPARK_PYTHON:-$PY}" PYSPARK_DRIVER_PYTHON="${PYSPARK_DRIVER_PYTHON:-$PY}"
 export MONGO_URI="${MONGO_URI:-mongodb://localhost:27017}"
 export KAFKA_BOOTSTRAP="${KAFKA_BOOTSTRAP:-localhost:9092}"
 export CHECKPOINT_DIR="${CHECKPOINT_DIR:-$ROOT/checkpoints}"
