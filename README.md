@@ -42,7 +42,15 @@ pip install -r requirements.txt
 969 stations in MongoDB, the Spark jobs Q1–Q4 for the replay stream (from `streaming/`), the replay
 producer and the dashboard. Ctrl+C stops every process it started; Kafka and MongoDB keep running
 (`docker compose down` stops them). Logs go to `logs/run_all/`. Options: `--start`, `--end`, `--rate`,
-`--no-dashboard`; `./scripts/run_all.sh --help` lists them.
+`--no-dashboard`, `--fresh`; `./scripts/run_all.sh --help` lists them.
+
+**Replaying an older season after a newer one needs `--fresh`.** The Spark jobs keep their watermark in
+`checkpoints/`: after a 2022 replay it sits in January 2022, so every 2007 reading would be dropped as
+late. `--fresh` gives the jobs new checkpoints (`checkpoints/run-<time>/`) and makes them read only the
+messages the producer sends from now on. The official replay:
+```bash
+./scripts/run_all.sh --fresh --start 2007-12-01 --end 2008-02-29 --rate 4000
+```
 
 `--smoke` passes when the producer sent every message and MongoDB has rows whose event time falls in
 the replayed days (`scripts/smoke_check.py`). It runs Ansam's Q1–Q4 from `streaming/`; without that folder

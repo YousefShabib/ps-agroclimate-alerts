@@ -75,3 +75,7 @@
 ## 2026-12-15 · Pipeline health matches one line per Spark query
 - **Context:** Ansam names one query per window or structure (`Q2-frost12h-replay`, `Q2-heat1d-replay`, `Q2-rain24h-replay`, `Q4-hll-replay`, `Q4-cms-replay`, `Q5-forecast`); the page only matched `Q<n>-<stream>`, so Q2 and Q4 were missing.
 - **Decision:** the page matches `Q<n>[-<name>]-<stream>` (not Q1's extra `Q1-<stream>-counters` rows). The colour stays per job; the 2nd and 3rd query of a job get a dashed and dotted line, so lines of one job stay apart without new hues.
+
+## 2026-12-15 · `run_all.sh --fresh` for replaying an older season
+- **Context:** Q2–Q4 keep their event-time watermark in the checkpoint, and every job reads Kafka from `earliest` on a new checkpoint. After the January 2022 smoke run, a 2007-08 replay on the same checkpoints (or on new ones reading the old 2022 messages first) drops every 2007 row as late.
+- **Decision:** `--fresh` puts the checkpoints (and Q1's Bloom filter and Q4's sketch, which are saved there) in a new `checkpoints/run-<time>/` and starts each job with `--starting-offsets latest` (Ansam's option). The jobs subscribe before the producer starts (45 s warm-up), so no message of the run is missed. Kafka and MongoDB are not touched; nothing is deleted.

@@ -9,6 +9,10 @@
 #   ./scripts/run_all.sh --start 2021-12-01 --end 2021-12-31 --rate 5000 --no-dashboard
 #   ./scripts/run_all.sh --batch          # also run Beesan's Spark SQL batch B0-B5 first
 #                                         # (with --smoke: on the sample file, into mawsim_smoke)
+#   ./scripts/run_all.sh --fresh --start 2007-12-01 --end 2008-02-29 --rate 4000
+#                                         # new checkpoints, jobs read only new Kafka messages: needed to
+#                                         # replay an OLDER season after a newer one (else the watermark
+#                                         # of the newer run drops every row as late)
 #
 # The Spark jobs come from streaming/ (Ansam's repo, pulled in with git subtree). Until that folder
 # exists, --smoke uses smoke/smoke_stream.py instead (same Kafka -> window -> MongoDB path), and a
@@ -23,17 +27,19 @@ cd "$ROOT"
 
 SMOKE=0
 BATCH=0
+FRESH=0
 DASHBOARD=1
 START=""
 END=""
 RATE=""
 
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --smoke) SMOKE=1 ;;
     --batch) BATCH=1 ;;
+    --fresh) FRESH=1 ;;
     --no-dashboard) DASHBOARD=0 ;;
     --start) START="$2"; shift ;;
     --end) END="$2"; shift ;;
@@ -61,6 +67,12 @@ export PYSPARK_PYTHON="${PYSPARK_PYTHON:-$PY}" PYSPARK_DRIVER_PYTHON="${PYSPARK_
 export MONGO_URI="${MONGO_URI:-mongodb://localhost:27017}"
 export KAFKA_BOOTSTRAP="${KAFKA_BOOTSTRAP:-localhost:9092}"
 export CHECKPOINT_DIR="${CHECKPOINT_DIR:-$ROOT/checkpoints}"
+JOB_ARGS=(--stream replay)
+if [ "$FRESH" = 1 ]; then
+  # own checkpoints (and Q1 Bloom filter / Q4 sketch, which live there too); start at the end of each topic
+  export CHECKPOINT_DIR="$CHECKPOINT_DIR/run-$(date +%Y%m%dT%H%M%S)"
+  JOB_ARGS+=(--starting-offsets latest)
+fi
 LOG_DIR="${LOG_DIR:-$ROOT/logs/run_all}"
 SPARK_WARMUP_S="${SPARK_WARMUP_S:-45}"
 mkdir -p "$LOG_DIR" "$CHECKPOINT_DIR"
@@ -158,7 +170,7 @@ if [ -d streaming/mawsim_streaming/jobs ]; then
   [ -f streaming/scripts/create_indexes.py ] && "$PY" streaming/scripts/create_indexes.py
   for job in q1_clean q2_windows q3_state q4_governorates; do
     if [ -f "streaming/mawsim_streaming/jobs/$job.py" ]; then
-      start_bg "$job" "$PY" -m "mawsim_streaming.jobs.$job" --stream replay
+      start_bg "$job" "$PY" -m "mawsim_streaming.jobs.$job" "${JOB_ARGS[@]}"
     else
       warn "streaming/mawsim_streaming/jobs/$job.py not found, skipped"
     fi
