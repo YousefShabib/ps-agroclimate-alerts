@@ -67,3 +67,11 @@
 - **Context:** the kit asks for the season with the most frost events, checked in batch first. 2021-22 was the working guess.
 - **Decision (proposed, to confirm with the team):** replay 2007-12-01 → 2008-02-29. In the batch, 2007-08 has 5,373 frost station-days (≥ 2 h below 0 °C), 1.4× the next season and 1.9× 2021-22. It also has 2,403 severe-frost station-days, and frost at 714 of 969 stations on 14 Jan 2008. That is about 2.1 M messages, 18 min at 2,000 msg/s. The January 2022 nights stay as the short demo and backup.
 - **Why:** the replay is the showcase of the streaming alerts; the strongest real cold wave in 25 years tests them best.
+
+## 2026-12-15 · One pandas / numpy / pyarrow version for the whole repo
+- **Context:** `streaming/` pins `pandas==2.2.3`, `numpy==1.26.4`, `pyarrow==17.0.0` because PySpark 3.5.10 does not work with pandas 3 / numpy 2 (Q3 uses `applyInPandasWithState`). The main `requirements.txt` allowed newer versions, so a fresh `.venv` got pandas 3.1 / numpy 2.4.
+- **Decision:** the main `requirements.txt` uses the same pins, so `run_all.sh` runs Q1–Q4 in the same environment as the dashboard and the batch. Every test (main, `streaming/`, `analytics/`) passes with them.
+
+## 2026-12-15 · Pipeline health matches one line per Spark query
+- **Context:** Ansam names one query per window or structure (`Q2-frost12h-replay`, `Q2-heat1d-replay`, `Q2-rain24h-replay`, `Q4-hll-replay`, `Q4-cms-replay`, `Q5-forecast`); the page only matched `Q<n>-<stream>`, so Q2 and Q4 were missing.
+- **Decision:** the page matches `Q<n>[-<name>]-<stream>` (not Q1's extra `Q1-<stream>-counters` rows). The colour stays per job; the 2nd and 3rd query of a job get a dashed and dotted line, so lines of one job stay apart without new hues.
